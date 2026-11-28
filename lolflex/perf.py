@@ -18,6 +18,7 @@ import pandas as pd
 from scipy import stats
 
 from .config import DATA_DIR, EXPORT_DIR, REPORTS_DIR
+from .procedencia import gravar_export
 from .db import connect, unpack
 from .ranks import MASTER_FLOOR, load_players
 from .score import FULL, LANE, _fit_role
@@ -291,8 +292,7 @@ def run() -> str:
                     "score": _r(r.score, 1), "win": int(r.win)}
                    for r in m.dropna(subset=["score"]).sample(80, random_state=SEED).itertuples()],
     }
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    (EXPORT_DIR / "perf_data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    gravar_export("perf_data.json", data)
 
     t, wl, rel, elo, top, q = (data[k] for k in ("totals", "win_loss", "reliability", "elo", "top", "queues"))
     lines = ["# Desempenho de jogadores", "",

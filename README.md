@@ -118,6 +118,27 @@ placas destruídas (`TURRET_PLATE_DESTROYED`).
 
 Os JSON que os vídeos leem (`perf_data.json`) são gravados em `LOLFLEX_EXPORT` (`.env`). Sem a variável, ficam em `data/`.
 
+Todo export passa por `lolflex/procedencia.py` (`gravar_export`), que põe no topo do arquivo um bloco `_meta` com a
+procedência dos números:
+
+```json
+"_meta": {
+  "gerado": "2026-11-26T18:02:14+00:00",
+  "commit": "f514e91-sujo",
+  "comando": "python -m lolflex.solopro",
+  "janela": "2013-2026"
+}
+```
+
+- `gerado`: quando o arquivo saiu (UTC).
+- `commit`: o commit curto deste repositório; `-sujo` quando havia mudanças não commitadas, ou seja, o número pode ter vindo
+  de código que não está no histórico.
+- `comando`: como o export foi chamado, para refazer.
+- Campos opcionais que o export sabe sem custo: `janela` (torneio ou anos dos dados) e, no `elo_flex_data.json`, `secoes`
+  (quando cada seção foi gravada, porque cada teste grava a sua).
+
+Quem lê o JSON deve ignorar `_meta`. Arquivos gravados antes dele não têm o bloco.
+
 ## Licença
 
 Código sob [MIT](LICENSE). Relatórios e dataset sob [CC BY 4.0](LICENSE-DATA).

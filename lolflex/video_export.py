@@ -8,7 +8,10 @@ import math
 
 import numpy as np
 
+from datetime import datetime, timezone
+
 from .config import EXPORT_DIR
+from .procedencia import gravar_export
 
 ARQUIVO = EXPORT_DIR / "elo_flex_data.json"
 
@@ -29,5 +32,6 @@ def _limpo(v):
 def gravar(secao: str, dados: dict) -> None:
     atual = json.loads(ARQUIVO.read_text(encoding="utf-8")) if ARQUIVO.exists() else {}
     atual[secao] = _limpo(dados)
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    ARQUIVO.write_text(json.dumps(atual, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    # Cada seção sai de um comando diferente: `_meta` diz qual foi o último a gravar, e `secoes`, quando cada uma saiu.
+    secoes = {**atual.get("_meta", {}).get("secoes", {}), secao: datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    gravar_export(ARQUIVO.name, atual, extra={"secoes": secoes}, indent=1, sort_keys=True)
