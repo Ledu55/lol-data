@@ -1,7 +1,7 @@
 import argparse
 import logging
 
-from . import collect, export, features, perf, score, studies, test_a, test_bc
+from . import collect, export, features, golgg, leaguepedia, micao, perf, pro, score, studies, test_a, test_bc
 
 
 def main() -> None:
@@ -27,6 +27,16 @@ def main() -> None:
     sub.add_parser("studies", help="estudos complementares (lobbies, grupos, conversão de elo...)")
     sub.add_parser("perf", help="avaliação de desempenho de jogadores (alimenta o vídeo)")
     sub.add_parser("export-public", help="gera o dataset público anonimizado (zip)")
+    p = sub.add_parser("pro-download", help="baixa os CSVs do Oracle's Elixir (cenário profissional)")
+    p.add_argument("--years", type=int, nargs="+", default=list(range(2016, 2027)))
+    p.add_argument("--refresh", action="store_true")
+    sub.add_parser("pro-build", help="filtra CBLOL e LCK dos CSVs baixados")
+    p = sub.add_parser("lp-career", help="carreira de um jogador pelos scoreboards do Leaguepedia")
+    p.add_argument("link", nargs="?", default="MicaO", help="nome da página do jogador no Leaguepedia")
+    sub.add_parser("micao", help="estudo 2: a carreira do micaO (reports/micao.md)")
+    p = sub.add_parser("golgg-career", help="partidas de um jogador pelo gol.gg (dano e timeline)")
+    p.add_argument("--id", type=int, default=438, help="ID do jogador no gol.gg")
+    p.add_argument("--name", default="micaO", help="nome do jogador como aparece no gol.gg")
 
     a = ap.parse_args()
     if a.cmd == "leagues":
@@ -49,6 +59,16 @@ def main() -> None:
         print(perf.run())
     elif a.cmd == "export-public":
         print(export.build())
+    elif a.cmd == "pro-download":
+        pro.download(a.years, a.refresh)
+    elif a.cmd == "pro-build":
+        print(f"{len(pro.build())} linhas jogador-partida")
+    elif a.cmd == "lp-career":
+        print(leaguepedia.run(a.link))
+    elif a.cmd == "micao":
+        print(micao.run())
+    elif a.cmd == "golgg-career":
+        print(golgg.run(a.id, a.name))
 
 
 if __name__ == "__main__":
