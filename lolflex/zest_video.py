@@ -253,8 +253,33 @@ def main() -> None:
     sup = p26[(p26["league"] == "CBLOL") & (p26["playername"] == "Ackerman")]
     ack = sup["playerid"].iat[0]
     hs = historia_composta(d, "sup", ack)
-    out["ackerman"] = {k: hs[k] for k in ("n", "composto", "jogos", "cortes", "reamostragem")}
+    out["ackerman"] = {k: hs[k] for k in ("n", "composto", "jogos", "cortes", "reamostragem", "metricas")}
     out["ackerman"]["rota"] = {k: v for k, v in nota_rota(p26, "sup", ack).items() if k != "tabela"}
+
+    # ---- radares: jogador × média dos pares da mesma rota no CBLOL 2026 (20+ jogos), em desvios
+    def radar(pid, pos):
+        # Suporte não farma: os eixos de CS viram visão (por minuto no jogo inteiro e contra o suporte rival; não há visão
+        # aos 10 e aos 15 minutos nos dados). Pedido do usuário, 30/11/2026.
+        sup = pos == "sup"
+        VOLUME = ["gd15", "xpd15", "vspm" if sup else "csd15", "kda", "dpm", "damageshare"]
+        ROTA_EIXOS = (["gold_diff10", "xp_diff10", "vision_pm", "gold_diff15", "xp_diff15", "vision_adv"] if sup else
+                      ["gold_diff10", "xp_diff10", "cs_diff10", "gold_diff15", "xp_diff15", "cs_diff15"])
+        b = tops_br(d, pos, pid)
+        b26 = b[b["ano"] == 2026]
+        eu = b26[b26["zest"]].iloc[0]
+        outros = b26[~b26["zest"]]
+        # min e max entre o jogador e os pares: o radar usa a escala real de cada eixo, do pior ao melhor da liga.
+        vol = [{"eixo": m, "valor": _r(eu[m]), "media": _r(outros[m].mean()), "z": _r(eu["z_" + m]),
+                "min": _r(b26[m].min()), "max": _r(b26[m].max())} for m in VOLUME]
+        cb = p26[(p26["league"] == "CBLOL") & (p26["position"] == pos)]
+        porj = cb.groupby("playerid").filter(lambda g: len(g) >= 20).groupby("playerid")[ROTA_EIXOS].mean()
+        rota = []
+        for m in ROTA_EIXOS:
+            o = porj.drop(pid)[m]
+            rota.append({"eixo": m, "valor": _r(porj.loc[pid, m]), "media": _r(o.mean()), "z": _r((porj.loc[pid, m] - o.mean()) / o.std()),
+                         "min": _r(porj[m].min()), "max": _r(porj[m].max())})
+        return {"volume": vol, "rota": rota, "pares_volume": len(outros), "pares_rota": len(porj) - 1}
+    out["radar"] = {"zest": radar(ZEST, "top"), "feisty": radar(FEISTY, "mid"), "ackerman": radar(ack, "sup")}
 
     # ---- quem chega (noticiado)
     def contra_liga(pid, pos, ano_, liga):
