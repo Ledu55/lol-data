@@ -183,6 +183,47 @@ def main() -> None:
     out["campeoes"] = _linhas(camp, ["champion", "jogos", "vitorias", "ouro15", "dpm", "n", "ouro15_outros", "dpm_outros"])
     out["campeoes_total"] = int(z["champion"].nunique())
 
+    # ---- senhor Ranged: campeões à distância no CBLOL 2026 (classificação nossa; Gnar, misto, fica de fora)
+    distancia = {"Jayce", "Kennen", "Vayne", "Varus", "Aurora", "Twisted Fate", "Tristana", "Quinn", "Teemo", "Kayle",
+                 "Smolder", "Ezreal", "Corki", "Akshan", "Heimerdinger", "Cassiopeia", "Ryze", "Vladimir", "Lucian"}
+    tc = tops_cb.assign(dist=tops_cb["champion"].isin(distancia))
+    porj = tc.groupby(["playerid", "playername", "teamname"]).agg(jogos=("dist", "size"), dist=("dist", "mean")).reset_index()
+    porj = porj[porj["jogos"] >= 20].sort_values("dist", ascending=False).reset_index(drop=True)
+    zc = tc[tc["playerid"] == ZEST]
+    lado = lambda g: {"jogos": len(g), "vitorias": int(g["win"].sum()), "ouro15": _r(g["gold_diff15"].mean()),
+                      "dpm": _r(g["dmg_pm"].mean())}
+    out["distancia"] = {
+        "campeoes": sorted(distancia), "liga_media": _r(tc.loc[tc["playerid"] != ZEST, "dist"].mean()),
+        "zest": _r(zc["dist"].mean()), "posto": int(porj.index[porj["playerid"] == ZEST][0] + 1), "de": len(porj),
+        "segundo": _linhas(porj[porj["playerid"] != ZEST].head(1), ["playername", "teamname", "jogos", "dist"])[0],
+        "longe": lado(zc[zc["dist"]]), "perto": lado(zc[~zc["dist"]]),
+        "campeoes_zest": _linhas(zc.groupby("champion").agg(jogos=("win", "size"), vitorias=("win", "sum"))
+                                 .reset_index().assign(longe=lambda x: x["champion"].isin(distancia))
+                                 .sort_values("jogos", ascending=False), ["champion", "jogos", "vitorias", "longe"]),
+    }
+
+    # ---- desconto da liga: ouro aos 15 dos tops brasileiros em casa e fora (Mundial, MSI, Copa do Mundo de Esports)
+    t = d[d["position"] == "top"]
+    casa = t[t["league"] == t["ano"].map(LIGA_BR)].groupby(["ano", "playerid", "playername"]).agg(
+        jogos_casa=("gd15", "size"), casa=("gd15", "mean"))
+    fora = t[t["league"].isin(["WLDs", "MSI", "EWC"])].groupby(["ano", "playerid", "playername"]).agg(
+        jogos_fora=("gd15", "size"), fora=("gd15", "mean"))
+    lf = casa.join(fora, how="inner").query("jogos_casa >= 20 and jogos_fora >= 5").dropna().reset_index()
+    lf["queda"] = lf["casa"] - lf["fora"]
+    alvo = (lf["playerid"] == ZEST) & (lf["ano"] == 2026)
+    eu = lf[alvo].iloc[0]
+    l10 = lf[lf["jogos_fora"] >= 10].sort_values("fora", ascending=False).reset_index(drop=True)
+    out["liga"] = {
+        "n": len(lf), "mediana_fora": _r(lf.loc[~alvo, "fora"].median()), "mediana_queda": _r(lf.loc[~alvo, "queda"].median()),
+        "mediana_casa": _r(lf.loc[~alvo, "casa"].median()),
+        "positivos_fora": int((lf.loc[~alvo, "fora"] > 0).sum()),
+        "zest": {"casa": _r(eu["casa"]), "fora": _r(eu["fora"]), "queda": _r(eu["queda"]), "jogos_fora": int(eu["jogos_fora"])},
+        "posto_fora": int((lf["fora"] > eu["fora"]).sum() + 1),
+        "posto_fora_10": int(l10.index[(l10["playerid"] == ZEST) & (l10["ano"] == 2026)][0] + 1), "de_10": len(l10),
+        "tabela": _linhas(lf.sort_values("fora", ascending=False), ["ano", "playername", "jogos_casa", "casa", "jogos_fora", "fora", "queda"]),
+        "tabela_10": _linhas(l10, ["ano", "playername", "jogos_fora", "fora"]),
+    }
+
     # ---- jogos-destaque (só CBLOL: VOD oficial)
     def destaques(pid):
         g = p26[(p26["playerid"] == pid) & (p26["league"] == "CBLOL")].copy()
