@@ -24,10 +24,21 @@ Cada estudo tem um relatório em `reports/`, gerado pelo comando indicado. Os co
 | Estreantes do CBLOL | Quem estreou na liga no ano e de onde veio. 23 estreantes em 2026, 10 deles veteranos de fora. | `estreantes --ano 2026` | [estreantes_cblol_2026.md](reports/estreantes_cblol_2026.md) |
 | A geração recente do CBLOL | Quem sobe da base e quem se firma? Ir bem na base dá a chance; firmar acompanha vagas, jogos recebidos, vitórias e idade. | `geracao` | [geracao_cblol.md](reports/geracao_cblol.md) |
 | Potencial da geração | Os jovens de 2026 podem formar times melhores? Comparação por idade desde 2016, parecidos do passado, internacionais e força da liga. | `-m lolflex.potencial` | [potencial.md](reports/potencial.md) |
+| Ângulos (exploração) | Fatos candidatos para o dossiê de ângulos do lol-content (`npm run angulos`): contrastes, efeitos, outliers e distribuições nos dados já baixados, sem API. Ex.: com o mesmo ouro no mesmo minuto, quem pega o 1º dragão vence 6,1 pontos acima do esperado. | `-m lolflex.angulos objetivos` (uma vez), `fatos --consulta-arquivo <txt> --saida <id>` | `LOLFLEX_EXPORT/angulos/<id>.json` |
 
 Nos **estreantes**, estreante é quem jogou o CBLOL no ano e nenhuma partida de primeira divisão brasileira antes
 (CBLOL até 2024, LTA South e LTA em 2025) com nenhum apelido. Na **geração**, cada jogador é comparado em percentil com os
 da mesma rota no mesmo torneio e ano do Oracle's Elixir, incluindo CBLOL Academy e Circuito Desafiante.
+
+### Exploração para os ângulos
+
+`lolflex/angulos.py` não é um estudo: é o primeiro olhar sobre uma ideia de vídeo. `fatos` escolhe as receitas pelas
+palavras da ideia (`objetivos`: causa ou consequência de dragão, Vastilarvas, Arauto, Barão, torre, 1º abate e alma, com linha
+de base de ouro por minuto; `viradas`; `campeoes`; e `relatorios`, que traz tabelas dos relatórios de `reports/` que casam com a
+ideia) ou usa `--tema`. Cada fato tem valor, n, fonte e cuidados, e o JSON leva o catálogo do que o repositório tem. `objetivos`
+precisa de `data/angulos_objetivos.parquet` e `data/angulos_ouro_minuto.parquet`, extraídos do `lol.sqlite` por
+`wsl.sh -m lolflex.angulos objetivos` (alguns minutos, sem API). Os fatos são descritivos: o ângulo escolhido vira estudo, com
+relatório, antes de virar vídeo.
 
 ## Como contestar
 
