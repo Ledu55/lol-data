@@ -1,7 +1,7 @@
 import argparse
 import logging
 
-from . import collect, export, features, golgg, leaguepedia, micao, perf, pro, score, studies, test_a, test_bc
+from . import collect, estreantes, export, features, geracao, golgg, leaguepedia, micao, perf, pro, score, studies, test_a, test_bc
 
 
 def main() -> None:
@@ -34,6 +34,9 @@ def main() -> None:
     p = sub.add_parser("lp-career", help="carreira de um jogador pelos scoreboards do Leaguepedia")
     p.add_argument("link", nargs="?", default="MicaO", help="nome da página do jogador no Leaguepedia")
     sub.add_parser("micao", help="estudo 2: a carreira do micaO (reports/micao.md)")
+    p = sub.add_parser("estreantes", help="estreantes de um ano do CBLOL pelo Leaguepedia")
+    p.add_argument("--ano", type=int, default=2026)
+    sub.add_parser("geracao", help="a geração recente do CBLOL: quem ficou e quem saiu (percentis)")
     p = sub.add_parser("golgg-career", help="partidas de um jogador pelo gol.gg (dano e timeline)")
     p.add_argument("--id", type=int, default=438, help="ID do jogador no gol.gg")
     p.add_argument("--name", default="micaO", help="nome do jogador como aparece no gol.gg")
@@ -65,6 +68,10 @@ def main() -> None:
         print(f"{len(pro.build())} linhas jogador-partida")
     elif a.cmd == "lp-career":
         print(leaguepedia.run(a.link))
+    elif a.cmd == "estreantes":
+        print(estreantes.run(a.ano))
+    elif a.cmd == "geracao":
+        print(geracao.run())
     elif a.cmd == "micao":
         print(micao.run())
     elif a.cmd == "golgg-career":

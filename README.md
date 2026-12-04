@@ -1,51 +1,38 @@
 # lol-data
 
-Coleta e análise aberta de dados de League of Legends (Riot API, servidor BR). O código, os relatórios e um
-dataset anonimizado estão aqui para que qualquer pessoa possa refazer as contas e **contestar as conclusões**.
+Coleta e análise aberta de dados de League of Legends: solo queue e flex pela Riot API (servidor BR) e cenário
+profissional pelo Oracle's Elixir, Leaguepedia e gol.gg. O código, os relatórios e um dataset anonimizado estão aqui
+para que qualquer pessoa possa refazer as contas e **contestar as conclusões**.
 
-## Estudo 1: os Master+ da flex são piores que os da solo?
+## Estudos
 
-Hipótese: jogadores Master+ da fila flex são menos habilidosos que os Master+ da solo/duo.
-Coleta de 23 a 25/10/2026: 13.330 jogadores high elo das duas filas e 18.828 partidas (188 mil linhas jogador-partida).
+Cada estudo tem um relatório em `reports/`, gerado pelo comando indicado. Os comandos de uma palavra rodam como
+`python -m lolflex <comando>`; os de módulo, como `python -m lolflex.<módulo>`.
 
-**Veredito: confirmada em parte.** Cada conclusão abaixo aponta o relatório que a sustenta e o que poderia derrubá-la.
+| Estudo | Pergunta e achado principal | Comando | Relatório |
+|---|---|---|---|
+| 1. Flex × solo | Os Master+ da flex são piores que os da solo? **Confirmada em parte**: em mediana, um Master+ da flex é Diamante II na solo, mas rende o esperado para esse elo. | ver o estudo | [docs/estudo-flex.md](docs/estudo-flex.md) |
+| 2. Carreira do micaO | Como mudou o estilo, se crescia nos playoffs dos títulos, como foi a queda e se "sempre morre aos 20 minutos". | `micao` | [micao.md](reports/micao.md) |
+| Doran no Mundial 2026 | Como o top da T1 se compara aos outros tops do Main Event, fase a fase. | `-m lolflex.doran` | [doran.md](reports/doran.md) |
+| Outliers do Mundial 2026 | O que saiu da curva desde 2016? Rumble, 3 vitórias em 20 escolhas, é o único caso que passa em todos os testes. | `-m lolflex.worlds relatorio` | [worlds2026.md](reports/worlds2026.md) |
+| A nota pro de 2026 | A nota do vídeo "Quem carregou?" aplicada às partidas profissionais de 2026. | `-m lolflex.nota_pro` | [nota_pro2026.md](reports/nota_pro2026.md) |
+| Zest | O CBLOL perdeu o melhor top da sua história? 2ª maior nota composta entre 98 temporadas de tops desde 2016. Inclui a nota de rota e o counter pick. | `-m lolflex.zest relatorio`, `zest_rota`, `zest_counter` | [zest.md](reports/zest.md), [zest_nota_rota.md](reports/zest_nota_rota.md) |
+| Feisty | A outra perda da LØS: 1º de 95 meios da liga brasileira na nota composta. | `-m lolflex.feisty` | [feisty.md](reports/feisty.md) |
+| Solo × pro | Há campeões que só funcionam na solo queue? A vitória na solo explica só 3,9% da presença no competitivo. | `-m lolflex.elos`, `patches`, `solopro` | [solopro.md](reports/solopro.md) |
+| Viradas | O que faz um time atrás no ouro aos 15 minutos ganhar na solo queue? | `-m lolflex.viradas` | export para o vídeo |
+| T1 nos Mundiais 2023–2026 | O time e a dupla Oner × Keria. Começado. | `-m lolflex.t1` | export para o vídeo |
+| Estreantes do CBLOL | Quem estreou na liga no ano e de onde veio. 23 estreantes em 2026, 10 deles veteranos de fora. | `estreantes --ano 2026` | [estreantes_cblol_2026.md](reports/estreantes_cblol_2026.md) |
+| A geração recente do CBLOL | O que fez os jovens que subiram ficarem? Em andamento. | `geracao` | [geracao_cblol.md](reports/geracao_cblol.md) |
 
-### 1. Um Master+ da flex é, em mediana, Diamante II na solo
-
-[Teste A](reports/test_a.md): dos 3.782 Master+ da flex, só 32% são Master+ na solo e 25% estão abaixo de Diamante.
-
-- **Ressalva:** o caminho inverso também cai, e cai mais. Master+ da solo são, em mediana, Esmeralda I na flex
-  (queda de 582 pts contra 353). Elo cruzado mede habilidade, mas também dedicação a cada fila: Master+ da solo
-  jogam pouca flex. Por isso o elo sozinho não basta, e os testes B e C medem desempenho dentro das partidas.
-
-### 2. Na flex, o mesmo jogador enfrenta lobbies bem mais fracos e rende mais
-
-[Estudos, §1](reports/studies.md): entre os outros 9 jogadores da partida, o mesmo jogador tem 5,7 Master+ da solo
-na solo e 1,3 na flex (n=329). [Teste B](reports/test_bc.md): o `score_lane` dele é 0,24 maior na flex
-(n=680, p=2,3e-6), e ele já está à frente do oponente de rota aos 10 e 15 minutos ([Estudos, §5](reports/studies.md)).
-
-- **Ressalva:** na flex, 31% dos jogadores estão em grupos de 3+. Quando contamos só as partidas de flex em que o
-  jogador estava sozinho ([Estudos, §4](reports/studies.md)), a diferença no score some (n=178, p=0,93), mas a
-  vantagem de ouro e CS aos 15 min continua. Os grupos são inferidos, porque a API não os informa.
-
-### 3. Na solo, os Master+ só da flex rendem o esperado para o próprio elo, ou um pouco mais
-
-[Teste C](reports/test_bc.md): nas partidas de solo, o score mediano dos Master+ só da flex (4,99, n=480) e dos
-Master+ da solo (5,06, n=5.316) não difere (p=0,21). Controlando pelo elo solo, o efeito é até positivo (+0,07, p=0,035).
-
-- **Ressalva:** os dois grupos quase não se sobrepõem em elo solo, então esse controle é uma extrapolação.
-
-### Limitações conhecidas
-
-- O `score` completo carrega parte do resultado do time (AUC 0,93–0,96 para prever vitória, [modelo](reports/score_model.md)).
-  O `score_lane`, que usa só métricas contra o oponente direto, reduz esse vazamento, sem eliminá-lo.
-- Amostra de uma única foto de elo, de um servidor (BR), coletada com chave de desenvolvimento: 500 jogadores
-  sorteados, mais 400 Master+ só da flex para reforçar o teste C.
+Nos **estreantes**, estreante é quem jogou o CBLOL no ano e nenhuma partida de primeira divisão brasileira antes
+(CBLOL até 2024, LTA South e LTA em 2025) com nenhum apelido. Na **geração**, cada jogador é comparado em percentil com os
+da mesma rota no mesmo torneio e ano do Oracle's Elixir, incluindo CBLOL Academy e Circuito Desafiante.
 
 ## Como contestar
 
-1. **Reproduza.** Baixe o [dataset público](DATASET.md) e rode as análises. Não é preciso chave da Riot, e os
-   relatórios devem sair idênticos aos de `reports/`.
+1. **Reproduza.** No estudo 1, baixe o [dataset público](DATASET.md) e rode as análises: não é preciso chave da Riot,
+   e os relatórios devem sair idênticos aos de `reports/`. Nos estudos do cenário profissional, as fontes são públicas
+   (veja [Fontes](#fontes)) e cada relatório diz o recorte usado.
 2. **Abra uma issue** com o formulário [Contestar uma conclusão](https://github.com/Ledu55/lol-data/issues/new?template=contestar-conclusao.yml):
    diga qual conclusão, o argumento e, se puder, a evidência (números ou código rodado sobre o dataset).
 3. **Mande um PR** com o teste ou a correção. Veja [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -56,7 +43,27 @@ Contestações que se sustentarem viram correções nos relatórios e entram no 
 
 Nenhuma até agora.
 
-## Pipeline
+## Fontes
+
+### Riot API (solo queue e flex)
+
+Partidas e elo do servidor BR, com chave de desenvolvimento (100 req/2 min). A coleta e os passos estão no
+[estudo 1](docs/estudo-flex.md#como-refazer). Para refazer sem chave, use o [dataset público](DATASET.md).
+
+### Cenário profissional
+
+Jogos de campeonato rodam em servidores de torneio que a Riot API pública não alcança. Três fontes, cada uma com suas
+lacunas:
+
+| Fonte | Comando | Cobre | Cuidados |
+|---|---|---|---|
+| Oracle's Elixir | `pro-download`, `pro-build` → `data/oe/<ano>.csv` | todas as ligas desde 2016, diferenças aos 10/15 min | sem playoffs do CBLOL de 2016 a 2019; no Mundial, `WLDs` inclui qualificatórias e Play-in |
+| Leaguepedia (Cargo API) | `lp-career <página>`, `estreantes` | scoreboards desde 2014, com playoffs; apelidos (`PlayerRedirects`) e ficha (`Players`) | anônimo é bloqueado: crie uma senha de bot em `Special:BotPasswords` e preencha `LEAGUEPEDIA_USER`/`LEAGUEPEDIA_PASSWORD` no `.env`; dano só desde 2020; sem tempos; partidas antigas guardam o nick da época |
+| gol.gg | `golgg-career --id <n> --name <nome>` | CBLOL desde 2017 com playoffs, dano e minuto de cada abate | algumas partidas sem tabela completa ou com posição trocada |
+
+As respostas da Leaguepedia e do gol.gg ficam em cache em `data/`, então rodar de novo não repete requisições.
+
+## Ambiente
 
 ```powershell
 python -m venv .venv
@@ -65,58 +72,15 @@ pip install -r requirements.txt
 copy .env.example .env   # cole sua RIOT_API_KEY (só para coletar)
 ```
 
-| Passo | Comando | Requisições (aprox.) |
-|---|---|---|
-| 1. Ligas Master+/GM/Chall das duas filas | `python -m lolflex leagues` | 6 |
-| 2. Elo de cada jogador nas duas filas | `python -m lolflex ranks` | 1 por jogador (~5–8 mil) |
-| 3. **Teste A** (elo cruzado) | `python -m lolflex test-a` | 0 |
-| 4. Partidas de uma amostra | `python -m lolflex matches --sample 500 --per-queue 20 --timelines` | ~2 por jogador + 2 por partida |
-| 5. Métricas por partida | `python -m lolflex features` | 0 |
-| 6. Score (estilo OP Score) | `python -m lolflex score` | 0 |
-| 7. **Testes B e C** | `python -m lolflex test-bc` | 0 |
-| 8. Mais partidas de solo dos Master+ só da flex (reforça o C) | `python -m lolflex matches --group flex-only --sample 400 --per-queue 15 --timelines` | ~2 por partida |
-| 9. **Estudos complementares** | `python -m lolflex studies` | 0 |
-| 10. Desempenho de jogadores (dados do vídeo "Quem carregou?") | `python -m lolflex perf` | 0 |
-| 11. Dataset público anonimizado | `python -m lolflex export-public` | 0 |
+**No Windows com Smart App Control**, as DLL sem assinatura do pandas são bloqueadas. Rode no WSL com `wsl.sh`, que usa o
+ambiente em `~/.venvs/lol-data`: `wsl.exe -d Ubuntu-24.04 -- bash /mnt/e/lol-data/wsl.sh <comando>` para os comandos de uma
+palavra (ex.: `wsl.sh estreantes`) ou `wsl.sh -m lolflex.<módulo>` para os que rodam como módulo.
 
-Os passos 3, 7 e 9 também gravam `elo_flex_data.json` em `LOLFLEX_EXPORT`, com os mesmos números dos relatórios, sem
-arredondar. É o que o vídeo "O elo da flex" lê.
-
-Com o dataset público, rode a partir do passo 3, pulando 4, 5 e 8.
-Todas as etapas de coleta são retomáveis (Ctrl+C e roda de novo). Os dados ficam em `data/lol.sqlite` e os relatórios em `reports/`.
-Com a chave de desenvolvimento (100 req/2 min), o passo 2 leva de 2 a 3 horas e o passo 4 com 500 jogadores leva de 1 a 2 dias.
-
-## Testes
-
-- **A**: em que elo estão, na solo, os Master+ da flex? E o inverso? Compara a queda de elo ao trocar de fila (Mann-Whitney + IC por bootstrap).
-- **B**: o mesmo jogador tem score diferente na solo e na flex? (Wilcoxon pareado)
-- **C**: nas partidas de solo, quem é Master+ só na flex tem score menor que os Master+ da solo? Inclui OLS controlando pelo elo solo.
-
-## Estudos complementares (`reports/studies.md`)
-
-1. Nível dos lobbies: quantos Master+ da solo há entre os outros 9 jogadores de cada partida.
-2. Tabela de conversão: elo na solo de quem é Master+ na flex, por faixa de PDL (e o inverso).
-3. Taxa de vitória do mesmo jogador nas duas filas.
-4. Grupos pré-formados inferidos (≥3 partidas juntos no mesmo time) e o teste B sem eles.
-5. Teste B sem o resultado do time: diferenças de ouro/XP/CS aos 10 e 15 min e score treinado só na solo.
-6. Quais métricas e rotas explicam o teste B.
-7. Qualidade do pareamento: dispersão de elo, atropelos, duração, rendições.
-8. Campeões e rotas: rota principal, campeões mais jogados e o teste B só na rota principal.
-10. Evolução do elo: cada `ranks` grava uma foto em `rank_history`; com duas fotos separadas por ≥14 dias, o relatório compara a variação de elo por grupo.
-
-## Score
-
-Os z-scores por rota alimentam uma regressão logística de vitória por rota. O score da partida é 10 × P(vitória), calculado fora da amostra.
-O score do jogador é a média com shrinkage (k=10). `score_lane` usa só métricas contra o oponente de rota (exige `--timelines`), que dependem menos do resultado do time.
-
-`plates` (`challenges.turretPlatesTaken`) conta as placas de torre pelas quais o jogador recebeu ouro, não só as
-que ele destruiu: o ouro da placa é dividido com os aliados próximos. Nos patches 16.x as torres externa, interna e
-do inibidor têm 5 placas cada, então um time pode tomar até 45; nas timelines, a soma do time fica em ~1,3× as
-placas destruídas (`TURRET_PLATE_DESTROYED`).
+Os dados ficam em `data/` (fora do Git) e os relatórios em `reports/`.
 
 ## Export para o repo de conteúdo
 
-Os JSON que os vídeos leem (`perf_data.json`) são gravados em `LOLFLEX_EXPORT` (`.env`). Sem a variável, ficam em `data/`.
+Os JSON que os vídeos leem (`perf_data.json`, `zest_data.json`, `solopro_data.json` e outros) são gravados em `LOLFLEX_EXPORT` (`.env`). Sem a variável, ficam em `data/`.
 
 Todo export passa por `lolflex/procedencia.py` (`gravar_export`), que põe no topo do arquivo um bloco `_meta` com a
 procedência dos números:
