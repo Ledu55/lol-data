@@ -22,7 +22,8 @@ Cada estudo tem um relatório em `reports/`, gerado pelo comando indicado. Os co
 | Viradas | O que faz um time atrás no ouro aos 15 minutos ganhar na solo queue? | `-m lolflex.viradas` | export para o vídeo |
 | T1 nos Mundiais 2023–2026 | O time e a dupla Oner × Keria. Começado. | `-m lolflex.t1` | export para o vídeo |
 | Estreantes do CBLOL | Quem estreou na liga no ano e de onde veio. 23 estreantes em 2026, 10 deles veteranos de fora. | `estreantes --ano 2026` | [estreantes_cblol_2026.md](reports/estreantes_cblol_2026.md) |
-| A geração recente do CBLOL | O que fez os jovens que subiram ficarem? Em andamento. | `geracao` | [geracao_cblol.md](reports/geracao_cblol.md) |
+| A geração recente do CBLOL | Quem sobe da base e quem se firma? Ir bem na base dá a chance; firmar acompanha vagas, jogos recebidos, vitórias e idade. | `geracao` | [geracao_cblol.md](reports/geracao_cblol.md) |
+| Potencial da geração | Os jovens de 2026 podem formar times melhores? Comparação por idade desde 2016, parecidos do passado, internacionais e força da liga. | `-m lolflex.potencial` | [potencial.md](reports/potencial.md) |
 
 Nos **estreantes**, estreante é quem jogou o CBLOL no ano e nenhuma partida de primeira divisão brasileira antes
 (CBLOL até 2024, LTA South e LTA em 2025) com nenhum apelido. Na **geração**, cada jogador é comparado em percentil com os
