@@ -193,7 +193,7 @@ def ficam(d: pd.DataFrame) -> dict:
                       ("ouro do Curse", ("earnedgoldshare", "jng")), ("dano do Curse", ("damageshare", "jng")),
                       ("participação em abates do Curse", ("kp", "jng"))]:
         g = piv[col].groupby(terco, observed=True).mean()
-        rho = piv[[col]].assign(t=top).corr(method="spearman").iat[0, 1] if col != ("earnedgoldshare", "top") else 1.0
+        rho = piv[col].corr(top, method="spearman") if col != ("earnedgoldshare", "top") else 1.0
         linhas[nome] = {**{k: round(float(v), 4) for k, v in g.items()}, "spearman_com_ouro_do_top": round(float(rho), 2)}
     jogo_a_jogo = {"jogos": int(len(piv)), "tercos": terco.value_counts().sort_index().astype(int).to_dict(),
                    "medidas": linhas}
