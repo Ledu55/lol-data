@@ -280,6 +280,92 @@ def howling_por_fase(d: pd.DataFrame) -> list[dict]:
     return out
 
 
+ROTAS = ["top", "jng", "mid", "bot", "sup"]
+
+
+def vantagem_por_rota(d: pd.DataFrame) -> dict:
+    """De onde vinha o ouro de vantagem aos 15 de cada time do CBLOL 2026: soma, por rota, da diferença de ouro de cada
+    jogador contra o rival direto (a soma das cinco é a do time)."""
+    x = d[(d.league == "CBLOL") & (d.year == 2026)]
+    t = x.groupby(["teamname", "position"]).golddiffat15.mean().unstack()[ROTAS]
+    jogos = x.groupby("teamname").gameid.nunique()
+    t = t[jogos.reindex(t.index) >= MIN_JOGOS]
+    t["time"] = t[ROTAS].sum(axis=1)
+    los = t.loc[TIME]
+    return {"times": int(len(t)),
+            "los": {r: round(float(los[r])) for r in ROTAS + ["time"]},
+            "parcela_los": {r: round(float(los[r] / los["time"]), 3) for r in ROTAS},
+            "media_outros": {r: round(float(t.drop(index=TIME)[r].mean())) for r in ROTAS + ["time"]},
+            "posicao_los": {r: int((t[r] > los[r]).sum() + 1) for r in ROTAS + ["time"]},
+            "top_por_time": {k: round(float(v)) for k, v in t.top.sort_values(ascending=False).items()}}
+
+
+def bans_na_pool(d: pd.DataFrame) -> dict:
+    """Quantos bans por jogo os adversários gastavam nos campeões do top (os que ele jogou 2+ vezes na temporada), contra
+    os outros tops da mesma liga e ano. Bans de flex (campeão de duas rotas) contam também: é o que o top perde."""
+    out = {}
+    for nome, liga, ano, time in [("Zest", "CBLOL", 2026, "LØS"), ("Howling", "LFL", 2025, "Ici Japon Corp. Esport")]:
+        bans = pd.read_csv(DATA_DIR / "oe" / f"{ano}.csv", low_memory=False,
+                           usecols=lambda c: c in ["gameid", "league", "year", "position", "teamname"] + [f"ban{i}" for i in range(1, 6)])
+        bans = bans[(bans.league == liga) & (bans.year == ano) & (bans.position == "team")]
+        x = d[(d.league == liga) & (d.year == ano) & (d.position == "top")]
+        linhas = []
+        for (jog, tm), j in x.groupby(["playername", "teamname"]):
+            if j.gameid.nunique() < MIN_JOGOS:
+                continue
+            cont = j.champion.value_counts()
+            pool_ = set(cont[cont >= 2].index)
+            top3 = set(cont.head(3).index)
+            adv = bans[bans.gameid.isin(j.gameid) & (bans.teamname != tm)]
+            lista = adv[[f"ban{i}" for i in range(1, 6)]]
+            na_pool = lista.isin(pool_).sum(axis=1).mean()
+            no_top3 = lista.isin(top3).sum(axis=1).mean()
+            linhas.append({"jogador": jog, "time": tm, "jogos": int(j.gameid.nunique()), "pool_2mais": len(pool_),
+                           "bans_na_pool": float(na_pool), "bans_no_top3": float(no_top3)})
+        t = pd.DataFrame(linhas)
+        eu = t[(t.jogador == nome) & (t.time == time)].iloc[0]
+        outros = t.drop(index=eu.name)
+        out[f"{nome} {liga} {ano}"] = {
+            "jogos": int(eu.jogos), "campeoes_2mais": int(eu.pool_2mais),
+            "bans_por_jogo_na_pool": round(float(eu.bans_na_pool), 2),
+            "bans_por_jogo_no_top3": round(float(eu.bans_no_top3), 2),
+            "media_tops_pool": round(float(outros.bans_na_pool.mean()), 2),
+            "media_tops_top3": round(float(outros.bans_no_top3.mean()), 2),
+            "posicao_pool": int((t.bans_na_pool > eu.bans_na_pool).sum() + 1),
+            "posicao_top3": int((t.bans_no_top3 > eu.bans_no_top3).sum() + 1), "tops": int(len(t))}
+    return out
+
+
+def dupla_do_bot(d: pd.DataFrame) -> dict:
+    """O bot com o suporte encantador ou de iniciar luta: Duduhh (com o Ackerman) e o atirador da FURIA (com o JoJo) no
+    CBLOL 2026. Classe do campeão do suporte no Data Dragon: 'suporte' (encantadores) contra 'tanque' (iniciar luta)."""
+    from .solopro import chave
+
+    cls = classes()
+    x = d[(d.league == "CBLOL") & (d.year == 2026)]
+    out = {}
+    for time, sup in [(TIME, "Ackerman"), ("FURIA", "JoJo")]:
+        t = x[x.teamname == time]
+        s = t[(t.position == "sup") & (t.playername == sup)][["gameid", "champion"]].rename(columns={"champion": "sup_champ"})
+        b = t[t.position == "bot"].merge(s, on="gameid")
+        b["sup_classe"] = b.sup_champ.map(lambda c: cls.get(chave(c), "?"))
+        sp = t[t.position == "sup"].set_index("gameid").golddiffat15
+        b["dupla_gd15"] = b.golddiffat15 + b.gameid.map(sp)
+        grupos = {}
+        for classe, g in b.groupby("sup_classe"):
+            if len(g) < 5:
+                continue
+            grupos[classe] = {"jogos": int(len(g)), "vitorias": round(float(g.result.mean()), 3),
+                              "ouro_dupla_15": round(float(g.dupla_gd15.mean())),
+                              "cs_atirador_15": round(float(g.csdiffat15.mean()), 1),
+                              "dano_atirador": round(float(g.damageshare.mean()), 3),
+                              "ouro_atirador": round(float(g.earnedgoldshare.mean()), 3)}
+        out[f"{time} ({sup})"] = {"atiradores": b.playername.value_counts().to_dict(), "por_classe_do_suporte": grupos,
+                                  "total": {"jogos": int(len(b)), "ouro_dupla_15": round(float(b.dupla_gd15.mean())),
+                                            "dano_atirador": round(float(b.damageshare.mean()), 3)}}
+    return out
+
+
 def run() -> dict:
     d = carregar()
     trocas = []
@@ -297,6 +383,8 @@ def run() -> dict:
                        "ficam": ["Curse", "Duduhh"]},
             "corte_jogos": MIN_JOGOS, "trocas": trocas, "pools": piscinas, "ficam": ficam(d),
             "enatron": {"estilo_dos_times": estilo_times(), "howling_por_split_2025": howling_por_fase(d)},
+            "vantagem_15_por_rota": vantagem_por_rota(d), "bans_na_pool_do_top": bans_na_pool(d),
+            "dupla_do_bot": dupla_do_bot(d),
             "outras_temporadas": extras}
 
 
@@ -380,6 +468,24 @@ def relatorio(r: dict) -> str:
         zs = ", ".join(f"{m} {v['valor']:.3g} (z {v['z']:+.2f})" for m, v in s.items() if isinstance(v, dict) and "z" in v)
         camp = ", ".join(f"{c} {n}" for c, n in s["campeoes"].items())
         out.append(f"- {s['split']} ({s['jogos']} jogos): {zs}. Campeões: {camp}.")
+    v = r["vantagem_15_por_rota"]
+    tab = pd.DataFrame({"LØS": v["los"], "parcela": {k: f"{x:.0%}" for k, x in v["parcela_los"].items()},
+                        "média dos outros": v["media_outros"], "posição": v["posicao_los"]})
+    out += ["", f"## De onde vinha a vantagem aos 15 (CBLOL 2026, {v['times']} times)", "",
+            "Ouro de vantagem aos 15 contra o rival direto, média por jogo; a soma das rotas é a do time.", "",
+            tab.to_markdown(), "", "Top de cada time: " + ", ".join(f"{k} {x:+d}" for k, x in v["top_por_time"].items()),
+            "", "## Bans dos adversários na pool do top", "",
+            "Pool = campeões que ele jogou 2+ vezes na temporada; top 3 = os três mais jogados. Bans por jogo do time "
+            "adversário nesses campeões, contra os outros tops da mesma liga (8+ jogos).", ""]
+    for nome, b in r["bans_na_pool_do_top"].items():
+        out.append(f"- {nome} ({b['jogos']} jogos, {b['campeoes_2mais']} campeões com 2+ jogos): {b['bans_por_jogo_na_pool']} "
+                   f"bans por jogo na pool ({b['posicao_pool']}º de {b['tops']}; média {b['media_tops_pool']}) e "
+                   f"{b['bans_por_jogo_no_top3']} no top 3 ({b['posicao_top3']}º; média {b['media_tops_top3']}).")
+    out += ["", "## A dupla do bot pela classe do campeão do suporte (CBLOL 2026)", ""]
+    for nome, b in r["dupla_do_bot"].items():
+        out.append(f"**{nome}**, atiradores {b['atiradores']}; no total, ouro da dupla aos 15 {b['total']['ouro_dupla_15']:+d} e "
+                   f"dano do atirador {b['total']['dano_atirador']:.1%} em {b['total']['jogos']} jogos.")
+        out += ["", pd.DataFrame(b["por_classe_do_suporte"]).T.to_markdown(), ""]
     out += ["", "## Outras temporadas dos que entram", ""]
     for x in r["outras_temporadas"]:
         if "erro" in x:
