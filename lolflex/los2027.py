@@ -46,7 +46,8 @@ METRICAS = {
 }
 POR_ROTA = {"top": [m for m in METRICAS if m != "visão por minuto"],
             "mid": [m for m in METRICAS if m != "visão por minuto"],
-            "sup": [m for m in METRICAS if m not in ("CS por minuto", "CS de vantagem aos 15", "parcela do ouro")]}
+            "sup": [m for m in METRICAS if m not in ("CS por minuto", "CS de vantagem aos 15", "parcela do ouro")],
+            "jng": list(METRICAS), "bot": [m for m in METRICAS if m != "visão por minuto"]}
 
 
 def carregar(anos=(2023, 2024, 2025, 2026)) -> pd.DataFrame:
@@ -165,6 +166,60 @@ def pools(d: pd.DataFrame) -> list[dict]:
     return out
 
 
+FICAM = {"jng": "Curse", "bot": "Duduhh"}
+# Temporadas de primeira divisão (e a 2ª divisão do Duduhh, só como referência) para comparar o mesmo jogador em times
+# diferentes. Liga, ano, time.
+CARREIRA = {"Curse": [("LTA S", 2025, "RED Canids"), ("CBLOL", 2026, "RED Canids"), ("CBLOL", 2026, "LØS")],
+            "Duduhh": [("CD", 2025, "KaBuM! Ilha das Lendas"), ("CBLOL", 2026, "LØS")]}
+METRICAS_FICAM = ["parcela do ouro", "parcela do dano", "ouro de vantagem aos 15", "participação em abates",
+                  "mortes por jogo", "vitórias"]
+
+
+def ficam(d: pd.DataFrame) -> dict:
+    """Curse e Duduhh: (1) jogo a jogo na LØS 2026, o que muda neles quando o top recebe menos ouro; (2) o mesmo jogador
+    em outro time, medido contra a própria liga."""
+    import numpy as np
+
+    j = d[(d.league == "CBLOL") & (d.year == 2026) & (d.teamname == TIME)]
+    piv = j.pivot_table(index="gameid", columns="position", values=["earnedgoldshare", "damageshare", "kp"],
+                        aggfunc="first")
+    jng = j[j.position == "jng"].set_index("gameid").playername
+    piv = piv[jng.reindex(piv.index) == "Curse"]  # Curse jogou 57 dos 86; nos outros o caçador era o Drakehero
+    top = piv[("earnedgoldshare", "top")]
+    terco = pd.qcut(top, 3, labels=["menos ouro no top", "meio", "mais ouro no top"])
+    linhas = {}
+    for nome, col in [("ouro do top", ("earnedgoldshare", "top")), ("ouro do mid", ("earnedgoldshare", "mid")),
+                      ("ouro do Duduhh", ("earnedgoldshare", "bot")), ("dano do Duduhh", ("damageshare", "bot")),
+                      ("ouro do Curse", ("earnedgoldshare", "jng")), ("dano do Curse", ("damageshare", "jng")),
+                      ("participação em abates do Curse", ("kp", "jng"))]:
+        g = piv[col].groupby(terco, observed=True).mean()
+        rho = piv[[col]].assign(t=top).corr(method="spearman").iat[0, 1] if col != ("earnedgoldshare", "top") else 1.0
+        linhas[nome] = {**{k: round(float(v), 4) for k, v in g.items()}, "spearman_com_ouro_do_top": round(float(rho), 2)}
+    jogo_a_jogo = {"jogos": int(len(piv)), "tercos": terco.value_counts().sort_index().astype(int).to_dict(),
+                   "medidas": linhas}
+
+    carreira = {}
+    for nome, temporadas in CARREIRA.items():
+        rota = next(r for r, n in FICAM.items() if n == nome)
+        lista = []
+        for liga, ano, time in temporadas:
+            try:
+                pf = perfil(d, rota, (nome, liga, ano, time))
+            except SystemExit as e:
+                lista.append({"liga": liga, "ano": ano, "time": time, "erro": str(e)})
+                continue
+            t = d[(d.league == liga) & (d.year == ano) & (d.teamname == time)]
+            jogos_dele = t[(t.position == rota) & (t.playername == nome)].gameid
+            tt = t[t.gameid.isin(jogos_dele)]
+            div = tt.groupby("position").earnedgoldshare.mean()
+            lista.append({"liga": liga, "ano": ano, "time": time, "jogos": pf["jogos"],
+                          "metricas": {m: pf["metricas"][m] for m in METRICAS_FICAM},
+                          "ouro_do_time_por_rota": {r: round(float(div.get(r, np.nan)), 3)
+                                                    for r in ["top", "jng", "mid", "bot", "sup"]}})
+        carreira[nome] = lista
+    return {"jogo_a_jogo_los_2026": jogo_a_jogo, "carreira": carreira}
+
+
 def run() -> dict:
     d = carregar()
     trocas = []
@@ -180,7 +235,8 @@ def run() -> dict:
             extras.append({"rota": rota, "jogador": q[0], "liga": q[1], "ano": q[2], "erro": str(e)})
     return {"elenco": {"fonte": "apuração da imprensa (Sheep Esports, Mais Esports); LØS não oficializou até 08/12/2026",
                        "ficam": ["Curse", "Duduhh"]},
-            "corte_jogos": MIN_JOGOS, "trocas": trocas, "pools": piscinas, "outras_temporadas": extras}
+            "corte_jogos": MIN_JOGOS, "trocas": trocas, "pools": piscinas, "ficam": ficam(d),
+            "outras_temporadas": extras}
 
 
 def relatorio(r: dict) -> str:
@@ -228,6 +284,24 @@ def relatorio(r: dict) -> str:
                 f"{c['campeao']} {c['jogos']} ({c['vitorias']}V, {c['classe']}, {c['taxa_2026']:.0%} em 2026)"
                 for c in x["campeoes"][:8]))
         out.append("")
+    f = r["ficam"]
+    jj = f["jogo_a_jogo_los_2026"]
+    out += ["## Os que ficam: Curse e Duduhh", "",
+            f"### Jogo a jogo na LØS 2026 ({jj['jogos']} jogos do CBLOL com o Curse de caçador)", "",
+            "Jogos em terços pela parcela do ouro do time que foi para o Zest. Médias por terço e a correlação de "
+            f"Spearman, jogo a jogo, com o ouro do top. Terços: {jj['tercos']}.", "",
+            pd.DataFrame(jj["medidas"]).T.to_markdown(), "",
+            "### O mesmo jogador em outro time (z contra a rota na própria liga e ano)", ""]
+    for nome, temporadas in f["carreira"].items():
+        linhas = []
+        for t in temporadas:
+            if "erro" in t:
+                out.append(f"- {nome} {t['liga']} {t['ano']} {t['time']}: {t['erro']}")
+                continue
+            linhas.append({"temporada": f"{t['time']} {t['liga']} {t['ano']}", "jogos": t["jogos"],
+                           **{m: f"{v['valor']:.3g} (z {v['z']:+.2f})" for m, v in t["metricas"].items()},
+                           "ouro top/jng/mid/bot/sup": "/".join(f"{x:.0%}" for x in t["ouro_do_time_por_rota"].values())})
+        out += [f"**{nome}**", "", pd.DataFrame(linhas).to_markdown(index=False), ""]
     out += ["## Outras temporadas dos que entram", ""]
     for x in r["outras_temporadas"]:
         if "erro" in x:
