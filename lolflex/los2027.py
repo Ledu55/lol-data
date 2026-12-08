@@ -366,6 +366,37 @@ def dupla_do_bot(d: pd.DataFrame) -> dict:
     return out
 
 
+MUITAS_MORTES = 5
+
+
+def estabilidade(d: pd.DataFrame) -> dict:
+    """Quanto o jogador varia de um jogo para o outro, contra os pares da mesma rota, liga e ano (8+ jogos). Desvio padrão
+    por jogo da vantagem de ouro aos 15, da parcela do dano e das mortes (percentil: quantos pares variam MAIS que ele,
+    então 100 = o mais estável); parte dos jogos atrás na rota aos 15 e com MUITAS_MORTES+ mortes."""
+    def linha(x: pd.DataFrame) -> dict:
+        return {"jogos": int(x.gameid.nunique()),
+                "dp_ouro_15": float(x.golddiffat15.std()), "dp_dano": float(x.damageshare.std()),
+                "dp_mortes": float(x.deaths.std()),
+                "atras_aos_15": float((x.golddiffat15 < 0).mean()),
+                "muitas_mortes": float((x.deaths >= MUITAS_MORTES).mean())}
+
+    out = {}
+    pares_rota = [("mid", TROCAS[1][1]), ("mid", TROCAS[1][2])] + [("mid", e) for e in EXTRAS if e[0] == "FIESTA"]
+    for rota, (nome, liga, ano, time) in pares_rota:
+        x = d[(d.league == liga) & (d.year == ano) & (d.position == rota)]
+        linhas = {k: linha(g) for k, g in x.groupby(["playername", "teamname"]) if g.gameid.nunique() >= MIN_JOGOS}
+        t = pd.DataFrame(linhas).T
+        chave = (nome, time)
+        eu, outros = t.loc[chave], t.drop(index=[chave])
+        medidas = {}
+        for m in ["dp_ouro_15", "dp_dano", "dp_mortes", "atras_aos_15", "muitas_mortes"]:
+            medidas[m] = {"valor": round(float(eu[m]), 4), "media_rota": round(float(outros[m].mean()), 4),
+                          "percentil_estavel": round(float((outros[m] > eu[m]).mean()) * 100)}
+        out[f"{nome} {liga} {ano}"] = {"jogador": nome, "liga": liga, "ano": ano, "time": time, "jogos": int(eu.jogos),
+                                       "pares": int(len(outros)), "medidas": medidas}
+    return out
+
+
 def run() -> dict:
     d = carregar()
     trocas = []
@@ -384,7 +415,7 @@ def run() -> dict:
             "corte_jogos": MIN_JOGOS, "trocas": trocas, "pools": piscinas, "ficam": ficam(d),
             "enatron": {"estilo_dos_times": estilo_times(), "howling_por_split_2025": howling_por_fase(d)},
             "vantagem_15_por_rota": vantagem_por_rota(d), "bans_na_pool_do_top": bans_na_pool(d),
-            "dupla_do_bot": dupla_do_bot(d),
+            "dupla_do_bot": dupla_do_bot(d), "estabilidade_mid": estabilidade(d),
             "outras_temporadas": extras}
 
 
@@ -486,6 +517,18 @@ def relatorio(r: dict) -> str:
         out.append(f"**{nome}**, atiradores {b['atiradores']}; no total, ouro da dupla aos 15 {b['total']['ouro_dupla_15']:+d} e "
                    f"dano do atirador {b['total']['dano_atirador']:.1%} em {b['total']['jogos']} jogos.")
         out += ["", pd.DataFrame(b["por_classe_do_suporte"]).T.to_markdown(), ""]
+    out += ["", "## Estabilidade dos mids (jogo a jogo)", "",
+            "Desvio padrão por jogo (dp) e parte dos jogos atrás aos 15 e com " + str(MUITAS_MORTES) + "+ mortes. Entre "
+            "parênteses, a média dos mids da mesma liga e o percentil de estabilidade (100 = o que menos varia).", ""]
+    linhas = []
+    for nome, e in r["estabilidade_mid"].items():
+        m = e["medidas"]
+        f = lambda k, pctg=False: (f"{m[k]['valor']:.0%} ({m[k]['media_rota']:.0%}; {m[k]['percentil_estavel']})" if pctg
+                                    else f"{m[k]['valor']:.3g} ({m[k]['media_rota']:.3g}; {m[k]['percentil_estavel']})")
+        linhas.append({"temporada": f"{nome} ({e['time']})", "jogos": e["jogos"], "dp ouro 15": f("dp_ouro_15"),
+                       "dp dano": f("dp_dano"), "dp mortes": f("dp_mortes"), "atrás aos 15": f("atras_aos_15", True),
+                       f"{MUITAS_MORTES}+ mortes": f("muitas_mortes", True)})
+    out += [pd.DataFrame(linhas).to_markdown(index=False), ""]
     out += ["", "## Outras temporadas dos que entram", ""]
     for x in r["outras_temporadas"]:
         if "erro" in x:
