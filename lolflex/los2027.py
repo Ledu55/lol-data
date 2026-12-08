@@ -220,6 +220,66 @@ def ficam(d: pd.DataFrame) -> dict:
     return {"jogo_a_jogo_los_2026": jogo_a_jogo, "carreira": carreira}
 
 
+# Enatron: técnico principal do Howling na Ici Japon em 2025 (Sheep Esports); a passagem por outros times não foi
+# confirmada. O estilo do time dele contra a LFL 2025, e a LØS 2026 contra o CBLOL, na mesma régua.
+TIMES_ESTILO = [("LFL", 2025, "Ici Japon Corp. Esport"), ("CBLOL", 2026, "LØS")]
+COLS_TIME = ["gameid", "league", "year", "split", "position", "teamname", "result", "gamelength", "golddiffat10",
+             "golddiffat15", "firstblood", "firstdragon", "firstherald", "firsttower", "dragons", "opp_dragons",
+             "barons", "opp_barons", "kills", "deaths", "void_grubs", "opp_void_grubs"]
+ESTILO = {  # métrica → coluna calculada
+    "vitórias": "result", "duração (min)": "min", "ouro de vantagem aos 10": "golddiffat10",
+    "ouro de vantagem aos 15": "golddiffat15", "primeiro abate": "firstblood", "primeiro dragão": "firstdragon",
+    "primeiro arauto": "firstherald", "primeira torre": "firsttower", "saldo de dragões": "drag_saldo",
+    "saldo de vastilarvas": "grubs_saldo", "saldo de barões": "baron_saldo", "abates no jogo por minuto": "ritmo",
+}
+
+
+def estilo_times() -> dict:
+    import numpy as np
+
+    out = {}
+    for liga, ano, time in TIMES_ESTILO:
+        d = pd.read_csv(DATA_DIR / "oe" / f"{ano}.csv", low_memory=False, usecols=lambda c: c in COLS_TIME)
+        t = d[(d.league == liga) & (d.year == ano) & (d.position == "team")].copy()
+        t["min"] = t.gamelength / 60
+        t["drag_saldo"] = t.dragons - t.opp_dragons
+        t["grubs_saldo"] = t.void_grubs - t.opp_void_grubs
+        t["baron_saldo"] = t.barons - t.opp_barons
+        t["ritmo"] = (t.kills + t.deaths) / t["min"]
+        cols = list(ESTILO.values())
+        g = t.groupby("teamname").agg(jogos=("gameid", "nunique"), **{c: (c, "mean") for c in cols})
+        g = g[g.jogos >= MIN_JOGOS]
+        eu, outros = g.loc[time], g.drop(index=time)
+        metricas = {}
+        for m, c in ESTILO.items():
+            dp = outros[c].std()
+            metricas[m] = {"valor": round(float(eu[c]), 3), "media_liga": round(float(outros[c].mean()), 3),
+                           "z": round(float((eu[c] - outros[c].mean()) / dp), 2) if dp else 0.0,
+                           "posicao": int((g[c] > eu[c]).sum() + 1), "times": int(len(g))}
+        out[f"{time} {liga} {ano}"] = {"jogos": int(eu.jogos), "metricas": metricas}
+    return out
+
+
+def howling_por_fase(d: pd.DataFrame) -> list[dict]:
+    """Howling na Ici Japon 2025, por split da LFL: perfil contra os tops da LFL no ano."""
+    nome, liga, ano, time = "Howling", "LFL", 2025, "Ici Japon Corp. Esport"
+    sp = pd.read_csv(DATA_DIR / "oe" / f"{ano}.csv", low_memory=False, usecols=["gameid", "split"]).drop_duplicates()
+    x = d[(d.league == liga) & (d.year == ano) & (d.position == "top")].merge(sp, on="gameid", how="left")
+    ref = temporadas(d, liga, ano, "top")
+    ref = ref[ref.playername != nome]
+    out = []
+    for split, j in x[(x.playername == nome) & (x.teamname == time)].groupby("split"):
+        linha = {"split": split, "jogos": int(j.gameid.nunique())}
+        for m in ["parcela do ouro", "parcela do dano", "ouro de vantagem aos 15", "XP de vantagem aos 15",
+                  "mortes por jogo", "vitórias"]:
+            col, maior = METRICAS[m]
+            z = (j[col].mean() - ref[col].mean()) / ref[col].std()
+            linha[m] = {"valor": round(float(j[col].mean()), 3), "z": round(float(z if maior else -z), 2)}
+        linha["campeoes"] = j.champion.value_counts().head(4).to_dict()
+        out.append(linha)
+    return out
+
+
 def run() -> dict:
     d = carregar()
     trocas = []
@@ -236,6 +296,7 @@ def run() -> dict:
     return {"elenco": {"fonte": "apuração da imprensa (Sheep Esports, Mais Esports); LØS não oficializou até 08/12/2026",
                        "ficam": ["Curse", "Duduhh"]},
             "corte_jogos": MIN_JOGOS, "trocas": trocas, "pools": piscinas, "ficam": ficam(d),
+            "enatron": {"estilo_dos_times": estilo_times(), "howling_por_split_2025": howling_por_fase(d)},
             "outras_temporadas": extras}
 
 
@@ -302,7 +363,24 @@ def relatorio(r: dict) -> str:
                            **{m: f"{v['valor']:.3g} (z {v['z']:+.2f})" for m, v in t["metricas"].items()},
                            "ouro top/jng/mid/bot/sup": "/".join(f"{x:.0%}" for x in t["ouro_do_time_por_rota"].values())})
         out += [f"**{nome}**", "", pd.DataFrame(linhas).to_markdown(index=False), ""]
-    out += ["## Outras temporadas dos que entram", ""]
+    en = r["enatron"]
+    out += ["## Howling com o Enatron (Ici Japon, LFL 2025)", "",
+            "Enatron foi o técnico principal do Howling na Ici Japon em 2025 (Sheep Esports); outra passagem não foi "
+            "confirmada. Estilo do time contra os outros times da liga (z; posição entre os times), com a LØS 2026 na "
+            "mesma régua.", ""]
+    linhas = []
+    for m in ESTILO:
+        linha = {"métrica": m}
+        for nome, t in en["estilo_dos_times"].items():
+            v = t["metricas"][m]
+            linha[nome] = f"{v['valor']:.3g} (liga {v['media_liga']:.3g}; z {v['z']:+.2f}; {v['posicao']}º de {v['times']})"
+        linhas.append(linha)
+    out += [pd.DataFrame(linhas).to_markdown(index=False), "", "**Howling por split da LFL 2025** (z contra os tops da LFL 2025):", ""]
+    for s in en["howling_por_split_2025"]:
+        zs = ", ".join(f"{m} {v['valor']:.3g} (z {v['z']:+.2f})" for m, v in s.items() if isinstance(v, dict) and "z" in v)
+        camp = ", ".join(f"{c} {n}" for c, n in s["campeoes"].items())
+        out.append(f"- {s['split']} ({s['jogos']} jogos): {zs}. Campeões: {camp}.")
+    out += ["", "## Outras temporadas dos que entram", ""]
     for x in r["outras_temporadas"]:
         if "erro" in x:
             out.append(f"- {x['jogador']} {x['liga']} {x['ano']}: {x['erro']}")
