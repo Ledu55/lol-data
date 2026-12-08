@@ -220,8 +220,8 @@ def ficam(d: pd.DataFrame) -> dict:
     return {"jogo_a_jogo_los_2026": jogo_a_jogo, "carreira": carreira}
 
 
-# Enatron: técnico principal do Howling na Ici Japon em 2025 (Sheep Esports); a passagem por outros times não foi
-# confirmada. O estilo do time dele contra a LFL 2025, e a LØS 2026 contra o CBLOL, na mesma régua.
+# Enatron: técnico principal da Ici Japon em 2025 (com o Howling) e da LØS campeã em 2026 (confirmado pelo usuário em
+# 08/12/2026); não treinou o Howling na BK ROG. Os dois times dele, cada um contra a própria liga, na mesma régua.
 TIMES_ESTILO = [("LFL", 2025, "Ici Japon Corp. Esport"), ("CBLOL", 2026, "LØS")]
 COLS_TIME = ["gameid", "league", "year", "split", "position", "teamname", "result", "gamelength", "golddiffat10",
              "golddiffat15", "firstblood", "firstdragon", "firstherald", "firsttower", "dragons", "opp_dragons",
@@ -365,9 +365,9 @@ def relatorio(r: dict) -> str:
         out += [f"**{nome}**", "", pd.DataFrame(linhas).to_markdown(index=False), ""]
     en = r["enatron"]
     out += ["## Howling com o Enatron (Ici Japon, LFL 2025)", "",
-            "Enatron foi o técnico principal do Howling na Ici Japon em 2025 (Sheep Esports); outra passagem não foi "
-            "confirmada. Estilo do time contra os outros times da liga (z; posição entre os times), com a LØS 2026 na "
-            "mesma régua.", ""]
+            "Enatron foi o técnico principal da Ici Japon em 2025 (com o Howling) e da LØS campeã em 2026; não treinou "
+            "o Howling na BK ROG. Estilo de cada time dele contra os outros times da liga (z; posição entre os times).",
+            ""]
     linhas = []
     for m in ESTILO:
         linha = {"métrica": m}
