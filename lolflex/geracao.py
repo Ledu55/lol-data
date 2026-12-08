@@ -42,18 +42,60 @@ METRICAS = {  # nome: (coluna, maior é melhor)
     "part. abates": ("kp", True), "% dano": ("damageshare", True), "dano/min": ("dpm", True),
     "% ouro": ("earnedgoldshare", True), "CS/min": ("cspm", True), "ouro@15": ("golddiffat15", True),
     "CS@15": ("csdiffat15", True), "XP@15": ("xpdiffat15", True), "visão/min": ("vspm", True),
+    "ouro@10": ("golddiffat10", True), "XP@10": ("xpdiffat10", True), "CS@10": ("csdiffat10", True),
+    "A+A−M@15": ("kad15", True), "part. abates@15": ("kp15", True), "dano/ouro": ("dpg", True),
 }
 INDIVIDUAIS = [m for m in METRICAS if m != "vitórias"]
+
+# A nota (2026-12-06, com o usuário): começo de jogo contra o rival direto, que depende menos do time, mais a parcela do dano
+# para mostrar as lutas. Vantagens de ouro, XP e CS aos 10 e aos 15; abates + assistências − mortes aos 15 menos os do rival;
+# parcela do dano; dano por ouro. O suporte não farma (o item manda o farm pro atirador), então fica sem CS e sem dano por
+# ouro; jungle e suporte ganham participação em abates aos 15 e visão, que são o trabalho deles no mapa.
+_COMUM = ["ouro@10", "ouro@15", "XP@10", "XP@15", "A+A−M@15", "% dano"]
+_FARM = ["CS@10", "CS@15", "dano/ouro"]
+_MAPA = ["part. abates@15", "visão/min"]
+NOTA_POR_ROTA = {"top": _COMUM + _FARM, "mid": _COMUM + _FARM, "bot": _COMUM + _FARM,
+                 "jng": _COMUM + _FARM + _MAPA, "sup": _COMUM + _MAPA}
+
+
+def metricas_da_nota(rota: str) -> list[str]:
+    return NOTA_POR_ROTA[rota]
+
+
+def nota_por_rota(m: pd.DataFrame) -> pd.Series:
+    """Média dos percentis das métricas da rota (NOTA_POR_ROTA)."""
+    nota = pd.Series(np.nan, index=m.index)
+    for rota, metricas in NOTA_POR_ROTA.items():
+        linhas = m.position == rota
+        nota[linhas] = m.loc[linhas, metricas].mean(axis=1)
+    return nota
+
+
+EXTRAS = ["golddiffat10", "xpdiffat10", "csdiffat10", "killsat15", "assistsat15", "deathsat15", "opp_killsat15",
+          "opp_assistsat15", "opp_deathsat15"]
+
+
+def jogadores_com_extras(d: pd.DataFrame) -> pd.DataFrame:
+    """Das linhas de um CSV do OE (jogadores e times), os jogadores com as colunas novas da nota: A+A−M aos 15 contra o
+    rival, participação em abates aos 15 (abates do time aos 15 vêm da linha do time) e dano por ouro."""
+    times = d[d.position == "team"][["gameid", "teamname", "killsat15"]].rename(columns={"killsat15": "time_k15"})
+    j = d[d.position != "team"].merge(times, on=["gameid", "teamname"], how="left")
+    j["kad15"] = (j.killsat15 + j.assistsat15 - j.deathsat15) - (j.opp_killsat15 + j.opp_assistsat15 - j.opp_deathsat15)
+    j["kp15"] = (j.killsat15 + j.assistsat15) / j.time_k15.where(j.time_k15 > 0)
+    j["dpg"] = j.damageshare / j.earnedgoldshare.where(j.earnedgoldshare > 0)
+    return j
+
+
 COLS = ["gameid", "league", "year", "date", "playername", "teamname", "position", "champion", "result", "kills",
         "deaths", "assists", "teamkills", "damageshare", "dpm", "earnedgoldshare", "cspm", "golddiffat15",
-        "csdiffat15", "xpdiffat15", "vspm"]
+        "csdiffat15", "xpdiffat15", "vspm"] + EXTRAS
 
 
 def carregar() -> pd.DataFrame:
     partes = []
     for f in sorted(glob.glob(str(DATA_DIR / "oe" / "*.csv"))):
         d = pd.read_csv(f, low_memory=False, usecols=lambda c: c in COLS)
-        partes.append(d[d.league.isin(BASE + T1) & (d.position != "team")])
+        partes.append(jogadores_com_extras(d[d.league.isin(BASE + T1)]))
     d = pd.concat(partes, ignore_index=True)
     d = d[~pd.Series(list(zip(d.league, d.year)), index=d.index).isin(PROMOCAO)]
     d["nivel"] = np.where(d.league.isin(BASE), "base", "t1")
@@ -71,13 +113,42 @@ def identidades(nomes: list[str]) -> tuple[dict, dict]:
     for lote in _lotes(nomes):
         for r in _todas("PlayerRedirects", "AllName,OverviewPage", _lista("AllName", lote), "AllName"):
             paginas.setdefault(_chave(r["AllName"]), set()).add(r["OverviewPage"])
-    unica = {n: next(iter(p)) for n, p in paginas.items() if len(p) == 1}
+    # Nick sem redirecionamento (o "Tatu" só existe como "Tatu (Pedro Seixas)"): procura pelo ID da ficha.
+    sem = [n for n in nomes if _chave(n) not in paginas]
+    for lote in _lotes(sem):
+        for r in _todas("Players", "OverviewPage,ID", _lista("ID", lote), "OverviewPage"):
+            paginas.setdefault(_chave(r["ID"]), set()).add(r["OverviewPage"])
+    unica ={n: next(iter(p)) for n, p in paginas.items() if len(p) == 1}
+    unica |= _desambiguar({n: p for n, p in paginas.items() if len(p) > 1})
     nasc = {}
     for lote in _lotes(sorted(set(unica.values()))):
         for r in _todas("Players", "OverviewPage,Birthdate", _lista("OverviewPage", lote), "OverviewPage"):
             if r.get("Birthdate"):
                 nasc[_chave(r["OverviewPage"])] = r["Birthdate"][:10]
     return {n: _chave(p) for n, p in unica.items()}, nasc
+
+
+LIGAS_BR = ("CBLOL", "LTA South", "LTA/", "Circuito Desafiante")
+
+
+def _desambiguar(ambiguos: dict[str, set]) -> dict[str, str]:
+    """Nick com mais de uma página (o "Tatu" da FURIA e outros Tatus): fica com a única página que tem partidas em liga
+    brasileira nos scoreboards do Leaguepedia (o Link do scoreboard já vem com a página desambiguada). Se nenhuma ou mais
+    de uma tiver, o nick continua sem página, como antes."""
+    if not ambiguos:
+        return {}
+    candidatas = sorted({p for ps in ambiguos.values() for p in ps})
+    ligas = " OR ".join(f"OverviewPage LIKE '{l}%'" for l in LIGAS_BR)
+    com_jogos = set()
+    for lote in _lotes(candidatas):
+        for r in _todas("ScoreboardPlayers", "Link", f"{_lista('Link', lote)} AND ({ligas})", "Link", "Link"):
+            com_jogos.add(_chave(r["Link"]))
+    escolha = {}
+    for nick, ps in ambiguos.items():
+        br = [p for p in ps if _chave(p) in com_jogos]
+        if len(br) == 1:
+            escolha[nick] = br[0]
+    return escolha
 
 
 def temporadas(d: pd.DataFrame) -> pd.DataFrame:
@@ -90,7 +161,7 @@ def temporadas(d: pd.DataFrame) -> pd.DataFrame:
     grupo = m.groupby(["nivel", "year", "position"])
     for nome, (c, maior) in METRICAS.items():
         m[nome] = grupo[c].rank(pct=True, ascending=maior).mul(100)
-    m["nota"] = m[INDIVIDUAIS].mean(axis=1)
+    m["nota"] = nota_por_rota(m)
     m["pares"] = grupo.chave.transform("size")
     return m
 
@@ -98,8 +169,9 @@ def temporadas(d: pd.DataFrame) -> pd.DataFrame:
 def _idade(nasc: str | None, ano) -> float:
     if not nasc or ano is None or pd.isna(ano):
         return np.nan
-    a, mes = int(nasc[:4]), int(nasc[5:7])
-    return ano - a - (mes > 6)  # idade no meio do ano
+    # Idade que o jogador completa no ano (ano − ano de nascimento), como nas categorias de base: o Frosty, de outubro de
+    # 2004, tem 22 em 2026 (decisão do usuário, 2026-12-06; antes era a idade no meio do ano).
+    return ano - int(nasc[:4])
 
 
 def trajetorias(d: pd.DataFrame, m: pd.DataFrame) -> pd.DataFrame:
@@ -208,9 +280,9 @@ def run() -> str:
         "# A geração recente do CBLOL: quem subiu da base e quem se firmou", "",
         "Gerado por `python -m lolflex geracao` (Oracle's Elixir). Base: CBLOL Academy 2021-2024 e Circuito Desafiante "
         f"2025-2026. Primeira divisão: CBLOL e, em 2025, LTA Sul/LTA (sem os torneios de promoção). Temporadas com "
-        f"{MIN_JOGOS}+ jogos. **Nota** = média dos percentis contra a mesma rota, nível e ano, sem vitória (100 = melhor). "
+        f"{MIN_JOGOS}+ jogos. **Nota** = média dos percentis contra a mesma rota, nível e ano das métricas de NOTA_POR_ROTA (começo de jogo contra o rival, parcela do dano; 100 = melhor). "
         "Quem já tinha jogado a primeira divisão antes de aparecer na base fica de fora. Cada nick do OE é levado à "
-        "página do jogador no Leaguepedia (junta trocas de nick e dá a idade, no meio do ano).", "",
+        "página do jogador no Leaguepedia (junta trocas de nick e dá a idade que o jogador completa no ano).", "",
         f"{len(t)} jogadores passaram pela base; {int(t.subiu.sum())} estrearam na primeira divisão. "
         f"{int(t.idade_base.notna().sum())} com data de nascimento no Leaguepedia.", "",
         "## 1. A nota na base prevê quem ganha chance?", "",

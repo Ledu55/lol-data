@@ -17,15 +17,15 @@ import numpy as np
 import pandas as pd
 
 from .config import DATA_DIR, REPORTS_DIR
-from .geracao import METRICAS, INDIVIDUAIS, PROMOCAO, identidades, _idade
+from .geracao import EXTRAS, METRICAS, INDIVIDUAIS, PROMOCAO, identidades, _idade, jogadores_com_extras, nota_por_rota
 
 NOMES = ["duduhh", "zynts", "namiru", "xyno", "fuuu", "qats", "sarolu"]
 T1 = ("CBLOL", "LTA S")
 INTER = ("WLDs", "MSI", "FST", "EWC", "MSS")
-MIN_JOGOS = 15
+MIN_JOGOS = 25  # 15 deixava entrar temporadas curtas: em 2017 os times jogaram 21 partidas, em 2026, 69
 COLS = ["gameid", "league", "year", "date", "playername", "teamname", "position", "result", "kills", "deaths",
         "assists", "teamkills", "damageshare", "dpm", "earnedgoldshare", "cspm", "golddiffat15", "csdiffat15",
-        "xpdiffat15", "vspm", "participantid"]
+        "xpdiffat15", "vspm", "participantid"] + EXTRAS
 ROTAS = {"top": "top", "jng": "caçador", "mid": "meio", "bot": "atirador", "sup": "suporte"}
 
 
@@ -33,7 +33,7 @@ def carregar() -> pd.DataFrame:
     partes = []
     for f in sorted(glob.glob(str(DATA_DIR / "oe" / "*.csv"))):
         d = pd.read_csv(f, low_memory=False, usecols=lambda c: c in COLS)
-        partes.append(d[d.league.isin(T1 + INTER) & (d.position != "team")])
+        partes.append(jogadores_com_extras(d[d.league.isin(T1 + INTER)]))
     d = pd.concat(partes, ignore_index=True)
     d = d[~pd.Series(list(zip(d.league, d.year)), index=d.index).isin(PROMOCAO)]
     # Só os nicks da liga brasileira: a idade dos estrangeiros dos internacionais não entra em nada.
@@ -56,7 +56,7 @@ def temporadas_t1(d: pd.DataFrame) -> pd.DataFrame:
     g = m.groupby(["year", "position"])
     for nome, (c, maior) in METRICAS.items():
         m[nome] = g[c].rank(pct=True, ascending=maior).mul(100)
-    m["nota"] = m[INDIVIDUAIS].mean(axis=1)
+    m["nota"] = nota_por_rota(m)
     m["rank_rota"] = g.nota.rank(ascending=False).astype(int)
     m["n_rota"] = g.nota.transform("size")
     return m
@@ -85,7 +85,7 @@ def sec_idade(m: pd.DataFrame) -> str:
     return "\n".join([
         "## 1. Comparados à mesma idade", "",
         f"Temporadas de CBLOL (e LTA Sul 2025) com {MIN_JOGOS}+ jogos, 2016-2026, com data de nascimento: {len(c)} de "
-        f"{len(m)}. Nota = média dos percentis na rota e no ano, sem vitória. Idade no meio do ano.", "",
+        f"{len(m)}. Nota = média dos percentis na rota e no ano (métricas de geracao.NOTA_POR_ROTA). Idade = a que o jogador completa no ano.", "",
         "**A curva da idade** (todas as temporadas):", "", curva.to_markdown(), "",
         "**Os casos escolhidos:**", "", tab.to_markdown(index=False), "",
         (f"Sem temporada de {MIN_JOGOS}+ jogos na primeira divisão: {', '.join(sem)}." if sem else ""), "",
@@ -174,6 +174,37 @@ def sec_time_futuro(m: pd.DataFrame) -> str:
     return "\n".join(out)
 
 
+def times_jovens(m: pd.DataFrame, idade_max: int = 21) -> pd.DataFrame:
+    """Por ano, o melhor de até idade_max anos em cada rota no CBLOL (15+ jogos), com o percentil entre a mesma idade.
+
+    Quem não tem data de nascimento no Leaguepedia não entra: a rota fica vazia se só ele a preencheria."""
+    c = m.dropna(subset=["idade"])
+    j = c[c.idade <= idade_max].copy()
+    j["pct_idade"] = [round((c[c.idade == i].nota < n).mean() * 100) for i, n in zip(j.idade, j.nota)]
+    j = j.sort_values("nota", ascending=False).drop_duplicates(["year", "position"])
+    return j[["year", "position", "chave", "idade", "time", "jogos", "nota", "rank_rota", "n_rota", "pct_idade"]]
+
+
+def sec_geracoes(m: pd.DataFrame) -> str:
+    """O time de até 21 anos de cada ano, para comparar a geração de 2026 com as passadas."""
+    j = times_jovens(m)
+    j.round().to_csv(DATA_DIR / "potencial_times_jovens.csv", index=False)
+    rotas = list(ROTAS)
+    cel = j.assign(txt=[f"{r.chave} {r.nota:.0f}" for r in j.itertuples()]).pivot(index="year", columns="position",
+                                                                                      values="txt")
+    cel = cel.reindex(columns=rotas).fillna("-")
+    nota = j.pivot(index="year", columns="position", values="nota").reindex(columns=rotas)
+    cel["rotas"] = nota.notna().sum(axis=1)
+    cel["média (5 rotas, vazia = 0)"] = nota.fillna(0).mean(axis=1).round()
+    cel["acima de 70"] = (nota >= 70).sum(axis=1)
+    return "\n".join([
+        "## 6. O time de até 21 anos de cada ano", "",
+        "Por ano e rota, o jogador de até 21 anos com a maior nota no CBLOL (15+ jogos, com data de nascimento). "
+        "A nota é relativa ao ano: mostra o quanto o jovem se destacou entre os contemporâneos, não a força absoluta. "
+        "*média*: das 5 rotas, contando 0 na rota sem jovem; *acima de 70*: rotas com nota 70+.", "",
+        cel.to_markdown(), ""])
+
+
 def sec_forca_liga(d: pd.DataFrame, m: pd.DataFrame) -> str:
     """A força da liga por ano: resultado internacional e quantos estrangeiros jogaram, e de onde."""
     from .estreantes import _lista, _lotes, _todas
@@ -219,7 +250,7 @@ def run() -> str:
     texto = "\n".join(["# A geração recente tem potencial para times melhores?", "",
                        "Gerado por `python -m lolflex.potencial`. Ver o docstring do módulo para as réguas.", "",
                        sec_idade(m), sec_parecidos(m), sec_internacional(d), sec_time_futuro(m),
-                       sec_forca_liga(d, m)])
+                       sec_forca_liga(d, m), sec_geracoes(m)])
     (REPORTS_DIR / "potencial.md").write_text(texto, encoding="utf8")
     return texto
 
