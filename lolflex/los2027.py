@@ -90,11 +90,87 @@ def perfil(d: pd.DataFrame, rota: str, quem: tuple) -> dict:
             "campeoes_mais_jogados": [{"campeao": c, "jogos": int(n)} for c, n in campeoes.head(3).items()]}
 
 
+CLASSES_PT = {"Tank": "tanque", "Fighter": "lutador", "Mage": "mago", "Assassin": "assassino", "Marksman": "atirador",
+              "Support": "suporte"}
+
+
+def classes() -> dict:
+    """Campeão (chave do solopro) → classe principal no Data Dragon da cópia local."""
+    import json
+
+    from .solopro import DDRAGON, chave
+
+    dd = json.loads((DATA_DIR / "ddragon" / f"championFull_{DDRAGON}.json").read_text(encoding="utf-8"))["data"]
+    return {chave(c["name"]): CLASSES_PT[c["tags"][0]] for c in dd.values()}
+
+
+def meta_2026(d: pd.DataFrame) -> pd.DataFrame:
+    """Taxa de escolha de cada campeão em cada rota, em todas as ligas de 2026 do Oracle's Elixir."""
+    x = d[d.year == 2026]
+    jogos = x.groupby("position").gameid.nunique()
+    t = x.groupby(["position", "champion"]).gameid.nunique().rename("jogos").reset_index()
+    t["taxa"] = t.jogos / t.position.map(jogos) / 2  # dois times por jogo
+    return t.set_index(["position", "champion"])
+
+
+def pool(d: pd.DataFrame, rota: str, quem: tuple, cls: dict, meta: pd.DataFrame) -> dict:
+    from .solopro import chave
+
+    nome, liga, ano, time = quem
+    j = d[(d.league == liga) & (d.year == ano) & (d.position == rota) & (d.playername == nome) & (d.teamname == time)]
+    n = len(j)
+    cont = j.groupby("champion").agg(jogos=("gameid", "size"), vitorias=("result", "sum")).sort_values(
+        "jogos", ascending=False)
+    p = cont.jogos / n
+    top3 = cont.head(3)
+    resto = cont.iloc[3:]
+    classe = j.champion.map(lambda c: cls.get(chave(c), "?")).value_counts(normalize=True)
+    # Quanto a pool está no competitivo de 2026: média, pesada pelos jogos dele, da taxa de escolha do campeão na rota.
+    taxa = j.champion.map(lambda c: meta.taxa.get((rota, c), 0.0))
+    return {
+        "jogos": int(n), "distintos": int(len(cont)),
+        "numero_efetivo": round(float(1 / (p ** 2).sum()), 1),
+        "parcela_top3": round(float(top3.jogos.sum() / n), 3),
+        "vitorias_top3": round(float(top3.vitorias.sum() / top3.jogos.sum()), 3),
+        "vitorias_resto": round(float(resto.vitorias.sum() / resto.jogos.sum()), 3) if len(resto) else None,
+        "classes": {k: round(float(v), 3) for k, v in classe.items()},
+        "meta_2026": round(float(taxa.mean()), 3),
+        "campeoes": [{"campeao": c, "jogos": int(r.jogos), "vitorias": int(r.vitorias),
+                      "classe": cls.get(chave(c), "?"), "taxa_2026": round(float(meta.taxa.get((rota, c), 0.0)), 3)}
+                     for c, r in cont.iterrows()],
+    }
+
+
+def pools(d: pd.DataFrame) -> list[dict]:
+    cls, meta = classes(), meta_2026(d)
+    out = []
+    for rota, sai, entra in TROCAS:
+        a, b = pool(d, rota, sai, cls, meta), pool(d, rota, entra, cls, meta)
+        ca = {c["campeao"]: c["jogos"] for c in a["campeoes"]}
+        cb = {c["campeao"]: c["jogos"] for c in b["campeoes"]}
+        comuns = sorted(set(ca) & set(cb), key=lambda c: -(ca[c] + cb[c]))
+        # Referência: a média da rota na mesma liga e ano (jogadores com MIN_JOGOS+ jogos).
+        ref = {}
+        for nome_liga in {sai[1:3], entra[1:3]}:
+            liga, ano = nome_liga
+            x = d[(d.league == liga) & (d.year == ano) & (d.position == rota)]
+            g = x.groupby(["playername", "teamname"])
+            dist = g.champion.nunique()[g.size() >= MIN_JOGOS]
+            ref[f"{liga} {ano}"] = {"distintos_media": round(float(dist.mean()), 1),
+                                    "jogos_media": round(float(g.size()[g.size() >= MIN_JOGOS].mean()), 1)}
+        out.append({"rota": rota, "sai": {"jogador": sai[0], **a}, "entra": {"jogador": entra[0], **b},
+                    "em_comum": [{"campeao": c, "sai": ca[c], "entra": cb[c]} for c in comuns],
+                    "parcela_dos_jogos_de_quem_sai_em_comum": round(sum(ca[c] for c in comuns) / a["jogos"], 3),
+                    "referencia_rota": ref})
+    return out
+
+
 def run() -> dict:
     d = carregar()
     trocas = []
     for rota, sai, entra in TROCAS:
         trocas.append({"rota": rota, "sai": perfil(d, rota, sai), "entra": perfil(d, rota, entra)})
+    piscinas = pools(d)
     extras = []
     for q in EXTRAS:
         rota = next(r for r, _, e in TROCAS if e[0] == q[0])
@@ -104,7 +180,7 @@ def run() -> dict:
             extras.append({"rota": rota, "jogador": q[0], "liga": q[1], "ano": q[2], "erro": str(e)})
     return {"elenco": {"fonte": "apuração da imprensa (Sheep Esports, Mais Esports); LØS não oficializou até 08/12/2026",
                        "ficam": ["Curse", "Duduhh"]},
-            "corte_jogos": MIN_JOGOS, "trocas": trocas, "outras_temporadas": extras}
+            "corte_jogos": MIN_JOGOS, "trocas": trocas, "pools": piscinas, "outras_temporadas": extras}
 
 
 def relatorio(r: dict) -> str:
@@ -126,6 +202,32 @@ def relatorio(r: dict) -> str:
                 f"({', '.join(c['campeao'] + ' ' + str(c['jogos']) for c in s['campeoes_mais_jogados'])}); "
                 f"{e['jogador']} {e['campeoes_distintos']} "
                 f"({', '.join(c['campeao'] + ' ' + str(c['jogos']) for c in e['campeoes_mais_jogados'])}).", ""]
+    out += ["## Champion pool", "",
+            "*efetivo* = número efetivo de campeões (1 ÷ soma das parcelas ao quadrado: quantos campeões igualmente "
+            "jogados dariam a mesma concentração). *meta 2026* = média, pesada pelos jogos dele, da taxa de escolha do "
+            "campeão na rota em todas as ligas de 2026 do Oracle's Elixir. Classe = a principal do Data Dragon.", ""]
+    for p in r["pools"]:
+        s, e = p["sai"], p["entra"]
+        linhas = []
+        for x in (s, e):
+            linhas.append({"jogador": x["jogador"], "jogos": x["jogos"], "distintos": x["distintos"],
+                           "efetivo": x["numero_efetivo"], "top 3": f"{x['parcela_top3']:.0%}",
+                           "vit. top 3": f"{x['vitorias_top3']:.0%}",
+                           "vit. resto": "-" if x["vitorias_resto"] is None else f"{x['vitorias_resto']:.0%}",
+                           "meta 2026": f"{x['meta_2026']:.1%}",
+                           "classes": ", ".join(f"{k} {v:.0%}" for k, v in x["classes"].items())})
+        ref = "; ".join(f"{k}: {v['distintos_media']} distintos em {v['jogos_media']} jogos"
+                        for k, v in p["referencia_rota"].items())
+        comuns = ", ".join(f"{c['campeao']} ({c['sai']}/{c['entra']})" for c in p["em_comum"]) or "nenhum"
+        out += [f"### {p['rota']}: {s['jogador']} → {e['jogador']}", "", pd.DataFrame(linhas).to_markdown(index=False),
+                "", f"Média da rota: {ref}.", "",
+                f"Em comum (jogos de quem sai/de quem entra): {comuns}. São "
+                f"{p['parcela_dos_jogos_de_quem_sai_em_comum']:.0%} dos jogos de {s['jogador']}.", ""]
+        for x in (s, e):
+            out.append(f"- {x['jogador']}: " + ", ".join(
+                f"{c['campeao']} {c['jogos']} ({c['vitorias']}V, {c['classe']}, {c['taxa_2026']:.0%} em 2026)"
+                for c in x["campeoes"][:8]))
+        out.append("")
     out += ["## Outras temporadas dos que entram", ""]
     for x in r["outras_temporadas"]:
         if "erro" in x:
