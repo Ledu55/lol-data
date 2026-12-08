@@ -148,10 +148,10 @@ def pools(d: pd.DataFrame) -> list[dict]:
         a, b = pool(d, rota, sai, cls, meta), pool(d, rota, entra, cls, meta)
         ca = {c["campeao"]: c["jogos"] for c in a["campeoes"]}
         cb = {c["campeao"]: c["jogos"] for c in b["campeoes"]}
-        comuns = sorted(set(ca) & set(cb), key=lambda c: -(ca[c] + cb[c]))
+        comuns = sorted(set(ca) & set(cb), key=lambda c: (-(ca[c] + cb[c]), c))
         # Referência: a média da rota na mesma liga e ano (jogadores com MIN_JOGOS+ jogos).
         ref = {}
-        for nome_liga in {sai[1:3], entra[1:3]}:
+        for nome_liga in dict.fromkeys([sai[1:3], entra[1:3]]):
             liga, ano = nome_liga
             x = d[(d.league == liga) & (d.year == ano) & (d.position == rota)]
             g = x.groupby(["playername", "teamname"])
