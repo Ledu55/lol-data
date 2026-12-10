@@ -22,7 +22,9 @@ from .config import EXPORT_DIR, ROOT
 
 def _git(*args: str) -> str | None:
     try:
-        r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=10)
+        # core.autocrlf=true: o repositório é do Windows e o export roda no WSL (wsl.sh); sem isso, o git do Linux vê as
+        # quebras de linha CRLF como mudança e todo export sai com o commit "-sujo".
+        r = subprocess.run(["git", "-c", "core.autocrlf=true", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
