@@ -8,12 +8,10 @@ Hipóteses medidas:
 
 Fontes: Oracle's Elixir (data/oe/*.csv); país e nascimento pelo Leaguepedia. Experiência anterior casa pelo nick do OE,
 sem acento nem caixa (troca de nick conta como jogador novo). Associação não é causa: salário, idioma e mercado não
-estão nos dados. Uso: python -m lolflex.mid_br → reports/mid_br.md e data/mid_br.json (+ export para a estação).
+estão nos dados. Uso: python -m lolflex.mid_br → reports/mid_br.md, data/mid_br.json e o export para a estação (com _meta, procedencia.py).
 """
 import glob
 import json
-import os
-from pathlib import Path
 
 import pandas as pd
 
@@ -22,6 +20,7 @@ from .estreantes import _chave
 from .geracao import _idade, identidades
 from .nova_geracao import _fichas
 from .potencial import INTER, T1
+from .procedencia import gravar_export
 
 ANOS = (2024, 2025, 2026)
 MIN = 15
@@ -150,14 +149,13 @@ def run() -> dict:
     radares = {"Namiru": {"base": radar(d, BASE, 2026, "namiru", 10), "cblol": radar(d, T1, 2026, "namiru", MIN)},
                "Qats": {"cblol": radar(d, T1, 2026, "qats", MIN)}}
 
-    out = {"_meta": {"fonte": "lol-data lolflex/mid_br.py (Oracle's Elixir + Leaguepedia)", "min_jogos": MIN,
-                     "anos": list(ANOS), "nota": "import = país da ficha do Leaguepedia diferente de Brasil; "
-                     "experiência anterior casa pelo nick no OE; médias por temporada de jogador"},
-           "mids": mids, "por_ano": por_ano, "juntos": juntos, "internacional": inter, "estreantes_base": estreantes, "radares": radares}
-    texto = json.dumps(out, ensure_ascii=False, indent=2)
-    (DATA_DIR / "mid_br.json").write_text(texto, "utf8")
-    if exp := os.environ.get("LOLFLEX_EXPORT"):
-        (Path(exp) / "mid_br.json").write_text(texto, "utf8")
+    out = {"fonte": "lol-data lolflex/mid_br.py (Oracle's Elixir + Leaguepedia)", "min_jogos": MIN, "anos": list(ANOS),
+           "nota": "import = país da ficha do Leaguepedia diferente de Brasil; experiência anterior casa pelo nick no OE; "
+                   "médias por temporada de jogador",
+           "mids": mids, "por_ano": por_ano, "juntos": juntos, "internacional": inter, "estreantes_base": estreantes,
+           "radares": radares}
+    (DATA_DIR / "mid_br.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), "utf8")
+    gravar_export("mid_br.json", out, extra={"janela": f"CBLOL e LTA Sul {ANOS[0]}-{ANOS[-1]}"}, indent=2)
     _relatorio(m, por_ano, juntos, inter, estreantes, radares)
     return out
 
