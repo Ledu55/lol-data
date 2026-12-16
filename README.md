@@ -24,11 +24,28 @@ Cada estudo tem um relatório em `reports/`, gerado pelo comando indicado. Os co
 | Estreantes do CBLOL | Quem estreou na liga no ano e de onde veio. 23 estreantes em 2026, 10 deles veteranos de fora. | `estreantes --ano 2026` | [estreantes_cblol_2026.md](reports/estreantes_cblol_2026.md) |
 | A geração recente do CBLOL | Quem sobe da base e quem se firma? Ir bem na base dá a chance; firmar acompanha vagas, jogos recebidos, vitórias e idade. | `geracao` | [geracao_cblol.md](reports/geracao_cblol.md) |
 | Potencial da geração | Os jovens de 2026 podem formar times melhores? Comparação por idade desde 2016, parecidos do passado, internacionais e força da liga. | `-m lolflex.potencial` | [potencial.md](reports/potencial.md) |
-| Ângulos (exploração) | Fatos candidatos para o dossiê de ângulos do lol-content (`npm run angulos`): contrastes, efeitos, outliers e distribuições nos dados já baixados, sem API. Ex.: com o mesmo ouro no mesmo minuto, quem pega o 1º dragão vence 6,1 pontos acima do esperado. | `-m lolflex.angulos objetivos` (uma vez), `fatos --consulta-arquivo <txt> --saida <id>` | `LOLFLEX_EXPORT/angulos/<id>.json` |
+| LØS 2027 | O que o time ganha e perde com as peças novas, contra quem sai, rota a rota. | `-m lolflex.los2027` | [los2027.md](reports/los2027.md) |
+| Mids do CBLOL 2024–2026 | Brasileiros contra imports na mesma rota. 13 das 33 vagas de titular foram de imports, que chegaram com muito mais jogos de liga (mediana de 277, contra 0). | `-m lolflex.mid_br` | [mid_br.md](reports/mid_br.md) |
+| Ninja Kiwi | O que mudou na solo queue de um jogador depois do bootcamp na Coreia? No Brasil, 51% de vitória antes e 74% depois, com 31 seguidas na volta. | `-m lolflex.ninjakiwi` | export para o vídeo |
+| Rota principal por elo | Quem joga do quê em cada elo do servidor BR. Suporte é a rota principal de 23% dos jogadores do Ferro ao Diamante e de 15% dos Desafiantes. | `-m lolflex.rotas` | export para o vídeo |
+| Suporte na solo queue | O que fazem os suportes que mais vencem: draft, nível 2, ganks, roaming, visão, objetivos e lutas, em 16.133 timelines. No high elo, quem cumpre os cinco itens do checklist vence 61%; um ou nenhum, 37%. | `-m lolflex.suporte` | export para o vídeo |
+| Ângulos (exploração) | Fatos candidatos para o dossiê de ângulos do repositório dos vídeos (`npm run angulos`): contrastes, efeitos, outliers e distribuições nos dados já baixados, sem API. Ex.: com o mesmo ouro no mesmo minuto, quem pega o 1º dragão vence 6,1 pontos acima do esperado. | `-m lolflex.angulos objetivos` (uma vez), `fatos --consulta-arquivo <txt> --saida <id>` | `LOLFLEX_EXPORT/angulos/<id>.json` |
 
 Nos **estreantes**, estreante é quem jogou o CBLOL no ano e nenhuma partida de primeira divisão brasileira antes
 (CBLOL até 2024, LTA South e LTA em 2025) com nenhum apelido. Na **geração**, cada jogador é comparado em percentil com os
 da mesma rota no mesmo torneio e ano do Oracle's Elixir, incluindo CBLOL Academy e Circuito Desafiante.
+
+### Suporte na solo queue
+
+`rotas coletar` baixa o Desafiante e o Grão-Mestre inteiros e uma amostra do Mestre do servidor BR; o Ferro ao Diamante vem de
+`lolflex.elos`. `suporte coletar` baixa as timelines dessas partidas e `suporte analisar` gera o export. As etapas `valor`
+(quanto vale cada objetivo em ouro, por regressão logística) e `checklist` refazem só a sua parte.
+
+- **Classes:** encantador, iniciador ou poke, em `lolflex/suporte_classes.csv`. É classificação nossa: conteste à vontade.
+- **Luta:** grupo de 3 ou mais abates com até 20 segundos entre um e o seguinte, a partir dos 10 minutos.
+- **Limites:** é associação, não causa. Com o jogo ganho é mais fácil cumprir o checklist, e por isso ele não prova que cada
+  item aumenta a chance de vitória. A API não dá a posição das sentinelas: o lugar é o do suporte, pela timeline.
+- Os dados brutos têm PUUIDs e ficam fora do Git ([CONTRIBUTING.md](CONTRIBUTING.md)): para refazer, é preciso uma chave da Riot.
 
 ### Exploração para os ângulos
 
