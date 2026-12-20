@@ -1,0 +1,168 @@
+{
+ "2026": {
+  "coletado_em": "2026-12-19",
+  "torneios": [
+   {
+    "torneio": "Copa",
+    "url": "https://escharts.com/tournaments/lol/cblol-2026-cup",
+    "estado_da_pagina": "Final version",
+    "pico": 443217,
+    "pico_data": "2026-03-01",
+    "pico_jogo": "Final: RED Canids x LOUD",
+    "horas_assistidas": 9041991,
+    "media": 127203,
+    "tempo_no_ar": "71:05",
+    "jogos_mais_vistos": [
+     {
+      "times": [
+       "RED Canids",
+       "LOUD"
+      ],
+      "fase": "Playoffs, Grande Final",
+      "pico": 443217
+     },
+     {
+      "times": [
+       "LOUD",
+       "LØS"
+      ],
+      "fase": "Playoffs, Dia 2",
+      "pico": 243866
+     },
+     {
+      "times": [
+       "RED Canids",
+       "LOUD"
+      ],
+      "fase": "Playoffs, Dia 5",
+      "pico": 227940
+     },
+     {
+      "times": [
+       "Vivo Keyd Stars",
+       "LOUD"
+      ],
+      "fase": "Playoffs, Dia 1",
+      "pico": 225669
+     },
+     {
+      "times": [
+       "paiN Gaming",
+       "Leviatan"
+      ],
+      "fase": "Semana 3, Dia 2",
+      "pico": 192749
+     }
+    ]
+   },
+   {
+    "torneio": "Split 1",
+    "url": "https://escharts.com/tournaments/lol/cblol-2026-split-1",
+    "estado_da_pagina": "Final version",
+    "pico": 160943,
+    "pico_data": "2026-06-06",
+    "pico_jogo": "Final: FURIA x LØS",
+    "horas_assistidas": 9610006,
+    "media": 90804,
+    "tempo_no_ar": "105:50",
+    "jogos_mais_vistos": [
+     {
+      "times": [
+       "FURIA",
+       "LØS"
+      ],
+      "fase": "Playoffs, Grande Final",
+      "pico": 160943
+     },
+     {
+      "times": [
+       "paiN Gaming",
+       "LOUD"
+      ],
+      "fase": "Semana 2, Dia 1",
+      "pico": 158698
+     },
+     {
+      "times": [
+       "Vivo Keyd Stars",
+       "paiN Gaming"
+      ],
+      "fase": "Semana 1, Dia 2",
+      "pico": 147388
+     },
+     {
+      "times": [
+       "FURIA",
+       "LOUD"
+      ],
+      "fase": "Semana 5, Dia 2",
+      "pico": 145785
+     },
+     {
+      "times": [
+       "paiN Gaming",
+       "RED Canids"
+      ],
+      "fase": "Semana 3, Dia 1",
+      "pico": 142782
+     }
+    ]
+   },
+   {
+    "torneio": "Split 2",
+    "url": "https://escharts.com/tournaments/lol/cblol-2026-split-2",
+    "estado_da_pagina": "Moderated",
+    "pico": 296195,
+    "pico_data": "2026-10-10",
+    "pico_jogo": "Final: FURIA x LØS",
+    "horas_assistidas": 9149614,
+    "media": 88545,
+    "tempo_no_ar": "103:20",
+    "jogos_mais_vistos": [
+     {
+      "times": [
+       "FURIA",
+       "LØS"
+      ],
+      "fase": "Playoffs, Grande Final",
+      "pico": 296195
+     },
+     {
+      "times": [
+       "FURIA",
+       "LOUD"
+      ],
+      "fase": "Playoffs, Dia 9",
+      "pico": 206355
+     },
+     {
+      "times": [
+       "LOUD",
+       "LØS"
+      ],
+      "fase": "Playoffs, Dia 8",
+      "pico": 196162
+     },
+     {
+      "times": [
+       "paiN Gaming",
+       "LOUD"
+      ],
+      "fase": "Playoffs, Dia 4",
+      "pico": 191043
+     },
+     {
+      "times": [
+       "paiN Gaming",
+       "RED Canids"
+      ],
+      "fase": "Playoffs, Dia 6",
+      "pico": 156813
+     }
+    ]
+   }
+  ],
+  "fora_da_conta": "Os 24 jogos sem etapa no Oracle's Elixir (28/09 a 12/10) são o 'CBLOL 2027 Promotion Tournament' (28.09.26 - 13.10.26) na mesma série do Esports Charts."
+ },
+ "_sobre": "Audiência dos torneios do CBLOL, copiada à mão das páginas do Esports Charts (inclui co-streams, todas as plataformas). Tempo no ar = 'Airtime' da página. Lido por retro_cblol.py. jogos_mais_vistos: os 5 da lista \"Popular matches by Peak Viewers\" de cada página."
+}
