@@ -89,8 +89,9 @@ def _fullstats(gid: int) -> list[dict]:
     return players
 
 
-def _timeline(gid: int) -> dict:
-    t = _html(f"/game/stats/{gid}/page-timeline/")
+def _timeline(gid: int, t: str | None = None) -> dict:
+    """`t` é a página já baixada, para quem também lê os gráficos dela (lolflex/dez_minutos.py)."""
+    t = t or _html(f"/game/stats/{gid}/page-timeline/")
     teams = re.findall(r"title='([^']+) stats'>[^<]+</a>\s*-\s*(WIN|LOSS)", t)
     length = re.search(r"Game Time<br/>\s*<h1>(\d+):(\d+)</h1>", t)
     patch = re.search(r"Game Time<br/>.*?</div>\s*<div[^>]*>\s*v([\d.]+)", t, re.S)

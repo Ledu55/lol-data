@@ -9,8 +9,7 @@ A hora de abates, objetivos e barricadas e o ouro e CS por minuto do CBLOL vêm 
 voltas à base e visão até os 10 minutos não existem para o CBLOL: não são comparadas.
 
     wsl.sh -m lolflex.dez_minutos extrair          # data/dez_minutos_*.parquet, da solo, em paralelo, sem API
-    wsl.sh -m lolflex.dez_minutos coletar          # gol.gg: timelines do CBLOL 2026 Split 2 e playoffs, com pausa e cache
-    wsl.sh -m lolflex.dez_minutos coletar_minutos  # gol.gg: ouro e CS por minuto das mesmas partidas
+    wsl.sh -m lolflex.dez_minutos coletar          # gol.gg: CBLOL 2026, uma página por jogo, com pausa e cache
     wsl.sh -m lolflex.dez_minutos analisar         # LOLFLEX_EXPORT/dez_minutos.json
 """
 from __future__ import annotations
@@ -32,12 +31,15 @@ from .db import unpack
 JOGADORES = DATA_DIR / "dez_minutos_jogadores.parquet"
 OBJETIVOS = DATA_DIR / "dez_minutos_objetivos.parquet"
 MINUTOS = DATA_DIR / "dez_minutos_minutos.parquet"
+ELOS = DATA_DIR / "dez_minutos_elos.parquet"
 POSICOES = DATA_DIR / "dez_minutos_posicoes.parquet"
 MORTES = DATA_DIR / "dez_minutos_mortes.parquet"
 PATCHES = [f"16.{n}" for n in range(13, 21)]
 ROTAS = {"TOP": "top", "JUNGLE": "jng", "MIDDLE": "mid", "BOTTOM": "bot", "UTILITY": "sup"}
 ORDEM = list(ROTAS.values())
 GOLGG_TORNEIOS = ["CBLOL 2026 Split 2", "CBLOL 2026 Split 2 Playoffs"]
+GOLGG_OUTROS = ["CBLOL Cup 2026", "CBLOL Cup 2026 Playoffs", "CBLOL 2026 Split 1", "CBLOL 2026 Split 1 Playoffs"]
+GOLGG_IDS_OUTROS = DATA_DIR / "golgg" / "cblol2026_outros_ids.json"
 GOLGG_IDS = DATA_DIR / "golgg" / "cblol2026_split2_ids.json"
 MONSTROS = {"DRAGON": "dragao", "HORDE": "vastilarvas", "RIFTHERALD": "arauto"}
 COVIL = {"dragao": (9866, 4414), "vastilarvas": (5007, 10471)}  # centro dos dois covis, em unidades do mapa
@@ -109,6 +111,29 @@ def _lote(ids):
     return jog, mor, obj, pos, minu
 
 
+def _lote_elos(ids):
+    con = sqlite3.connect(f"file:{DATA_DIR / 'suporte.sqlite'}?mode=ro", uri=True)
+    linhas = []
+    for mid in ids:
+        fr = unpack(con.execute("select data from timelines where match_id=?", (mid,)).fetchone()[0])["info"]["frames"]
+        if len(fr) >= 17:
+            t = [e["timestamp"] / 60_000 for q in fr[:17] for e in q["events"] if e["type"] == "CHAMPION_KILL"]
+            linhas.append((mid, np.histogram(t, bins=range(16))[0].tolist()))
+    return linhas
+
+
+def extrair_elos() -> None:
+    """Abates por minuto das partidas de Ferro a Diamante (timelines do estudo do suporte, patches 16.21 em diante)."""
+    tier = dict(sqlite3.connect(f"file:{DATA_DIR / 'elos.sqlite'}?mode=ro", uri=True).execute("select match_id, tier from partidas"))
+    ids = [x[0] for x in sqlite3.connect(f"file:{DATA_DIR / 'suporte.sqlite'}?mode=ro", uri=True).execute("select match_id from timelines where fonte='elos' order by match_id")]
+    with Pool(max(1, (os.cpu_count() or 4) - 2)) as pool:
+        linhas = [x for l in pool.imap(_lote_elos, [ids[i:i + 100] for i in range(0, len(ids), 100)]) for x in l]
+    d = pd.DataFrame(linhas, columns=["gameid", "abates"])
+    d["tier"] = d["gameid"].map(tier)
+    d.to_parquet(ELOS, index=False)
+    print(len(d), "partidas de Ferro a Diamante")
+
+
 def extrair() -> None:
     con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     ids = [r[0] for r in con.execute("select match_id from matches where queue_id=420 order by match_id")]
@@ -130,57 +155,60 @@ def extrair() -> None:
     print(len(ids), "partidas lidas;", len(jog) // 10, "aproveitadas")
 
 
-def coletar_golgg() -> None:
-    """Timelines do CBLOL 2026 Split 2 e playoffs no gol.gg (hora de abates e objetivos), uma página por jogo, em cache."""
-    from . import golgg
-    ids: set[int] = set()
-    for torneio in GOLGG_TORNEIOS:
-        t = golgg._html(f"/tournament/tournament-matchlist/{quote(torneio)}/")
-        for serie in sorted({int(x) for x in re.findall(r"game/stats/(\d+)/page-", t)}):
-            pagina = golgg._html(f"/game/stats/{serie}/page-summary/")
-            ids |= {int(x) for x in re.findall(r"game/stats/(\d+)/page-game", pagina)} or {serie}
-    GOLGG_IDS.write_text(json.dumps(sorted(ids)), encoding="utf8")
-    for gid in sorted(ids):
-        arq = golgg.CACHE_DIR / f"tl_{gid}.json"
-        if not arq.exists():
-            d = golgg._timeline(gid)
-            if d["events"]:
-                arq.write_text(json.dumps({"golgg_id": gid, **d}, ensure_ascii=False), encoding="utf8")
-    print(len(ids), "jogos;", sum((golgg.CACHE_DIR / f"tl_{i}.json").exists() for i in ids), "com timeline")
-
-
-def coletar_minutos() -> None:
-    """Ouro e CS de cada jogador, minuto a minuto, dos gráficos do gol.gg (a mesma página da timeline)."""
+def _pagina(caminho: str) -> str:
+    """A página com os <script>, que golgg._html descarta; mesma pausa e mesma espera entre tentativas."""
     import time
 
     from . import golgg
+    for tentativa in range(3):
+        time.sleep(golgg.PAUSE)
+        try:
+            resp = golgg._session.get(golgg.BASE + caminho, timeout=60)
+            resp.raise_for_status()
+            return resp.text
+        except golgg.requests.RequestException:
+            time.sleep(15 * (tentativa + 1))
+    raise SystemExit(f"gol.gg não respondeu em {caminho}. Rode de novo para continuar de onde parou.")
+
+
+def _ids_golgg(torneios: list[str], arquivo) -> list[int]:
+    if arquivo.exists():
+        return json.loads(arquivo.read_text(encoding="utf8"))
+    ids: set[int] = set()
+    for torneio in torneios:
+        series = sorted({int(x) for x in re.findall(r"game/stats/(\d+)/page-", _pagina(f"/tournament/tournament-matchlist/{quote(torneio)}/").split("tournament-matchlist", 1)[-1])})
+        print(torneio, len(series), "séries")
+        for serie in series:
+            ids |= {int(x) for x in re.findall(r"game/stats/(\d+)/page-game", _pagina(f"/game/stats/{serie}/page-summary/"))} or {serie}
+    arquivo.write_text(json.dumps(sorted(ids)), encoding="utf8")
+    return sorted(ids)
+
+
+def coletar_golgg() -> None:
+    """CBLOL 2026 no gol.gg, em cache: abates e objetivos (tl_<id>.json) e ouro e CS por minuto (min_<id>.json), da mesma página.
+
+    Split 2 e playoffs são a base; Copa e Split 1 só conferem se os picos de abate se repetem."""
+    from . import golgg
     rotas = {"TOP": "top", "JGL": "jng", "MID": "mid", "BOT": "bot", "SPT": "sup", "SUP": "sup"}
-    feitos = 0
-    ids = json.loads(GOLGG_IDS.read_text(encoding="utf8"))
-    for gid in ids:
-        arq = golgg.CACHE_DIR / f"min_{gid}.json"
-        if not arq.exists():
-            for tentativa in range(3):  # como golgg._html, que não serve aqui porque descarta os <script>
-                time.sleep(golgg.PAUSE)
-                try:
-                    resp = golgg._session.get(f"{golgg.BASE}/game/stats/{gid}/page-timeline/", timeout=60)
-                    resp.raise_for_status()
-                    break
-                except golgg.requests.RequestException:
-                    time.sleep(15 * (tentativa + 1))
-            else:
-                raise SystemExit(f"gol.gg não respondeu no jogo {gid}; {feitos} prontos. Rode de novo para continuar.")
-            d = {}
-            for nome, var in (("ouro", "golddatas"), ("cs", "csdatas")):
-                bloco = re.search(rf"var {var}\s*=(.*?)\]\s*\}}\s*;", resp.text, re.S)
-                series = re.findall(r"label:\s*'(\w+)'\s*,\s*data:\s*\[([^\]]*)\]", bloco.group(1)) if bloco else []
-                d[nome] = [[rotas.get(r, r), [int(float(v)) for v in xs.split(",") if v.strip()]] for r, xs in series]
-            if len(d["ouro"]) != 10 or len(d["cs"]) != 10:
-                print("formato inesperado:", gid, len(d["ouro"]), len(d["cs"]))
-                continue
-            arq.write_text(json.dumps({"golgg_id": gid, **d}), encoding="utf8")
-        feitos += 1
-    print(feitos, "de", len(ids), "com ouro e CS por minuto")
+    for torneios, arquivo in ((GOLGG_TORNEIOS, GOLGG_IDS), (GOLGG_OUTROS, GOLGG_IDS_OUTROS)):
+        ids, prontos = _ids_golgg(torneios, arquivo), 0
+        for gid in ids:
+            tl, mi = golgg.CACHE_DIR / f"tl_{gid}.json", golgg.CACHE_DIR / f"min_{gid}.json"
+            if not (tl.exists() and mi.exists()):
+                pagina = _pagina(f"/game/stats/{gid}/page-timeline/")
+                d = {}
+                for nome, var in (("ouro", "golddatas"), ("cs", "csdatas")):
+                    bloco = re.search(rf"var {var}\s*=(.*?)\]\s*\}}\s*;", pagina, re.S)
+                    series = re.findall(r"label:\s*'(\w+)'\s*,\s*data:\s*\[([^\]]*)\]", bloco.group(1)) if bloco else []
+                    d[nome] = [[rotas.get(x, x), [int(float(v)) for v in xs.split(",") if v.strip()]] for x, xs in series]
+                t = golgg._timeline(gid, re.sub(r"<script.*?</script>", "", pagina, flags=re.S))
+                if len(d["ouro"]) != 10 or len(d["cs"]) != 10 or not t["events"]:
+                    print("sem dados completos:", gid)
+                    continue
+                tl.write_text(json.dumps({"golgg_id": gid, **t}, ensure_ascii=False), encoding="utf8")
+                mi.write_text(json.dumps({"golgg_id": gid, **d}), encoding="utf8")
+            prontos += 1
+        print(f"{arquivo.stem}: {prontos} de {len(ids)}", flush=True)
 
 
 def carregar_solo() -> pd.DataFrame:
@@ -339,29 +367,34 @@ def _nome(v) -> str:
     return re.sub(r"[^a-z0-9]", "", str(v).lower())
 
 
-def carregar_golgg() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def carregar_golgg(arquivo=None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Jogos, mortes e objetivos do CBLOL (Split 2 e playoffs) pelo gol.gg."""
     from . import golgg
-    o = pd.read_csv(DATA_DIR / "oe" / "2026.csv", usecols=["league", "split", "position", "playername"])
-    o = o[o["league"].eq("CBLOL") & o["split"].eq("Split 2") & o["position"].isin(ORDEM)]
+    o = pd.read_csv(DATA_DIR / "oe" / "2026.csv", usecols=["gameid", "league", "split", "position", "playername", "champion", "gamelength", "teamkills", "side"])
+    o = o[o["league"].eq("CBLOL") & o["split"].notna() & o["position"].isin(ORDEM)]
     papel = o.groupby(o["playername"].map(_nome))["position"].agg(lambda x: x.mode()[0]).to_dict()
+    fichas = {g: (x["gamelength"].iloc[0], x.loc[x["side"] == "Blue", "teamkills"].iloc[0], x.loc[x["side"] == "Red", "teamkills"].iloc[0],
+                  set(x.loc[x["position"] == "jng", "champion"].map(_nome))) for g, x in o.groupby("gameid")}
     jogos, mor, obj = [], [], []
-    for gid in json.loads(GOLGG_IDS.read_text(encoding="utf8")):
+    for gid in json.loads((arquivo or GOLGG_IDS).read_text(encoding="utf8")):
         arq = golgg.CACHE_DIR / f"tl_{gid}.json"
         if not arq.exists():
             continue
         d = json.loads(arq.read_text(encoding="utf8"))
         jogos.append({"gameid": gid, "duracao": d["length"] / 60, "patch": d["patch"], "azul_venceu": int(d["teams"][0]["result"] == "WIN")})
+        ka = [sum(e["action"] == "kill" and e["side"] == c for e in d["events"]) for c in ("blue", "red")]
+        selva = next((f[3] for f in fichas.values() if abs(f[0] - d["length"]) <= 3 and [f[1], f[2]] == ka), None)
         for e in d["events"]:
             lado = {"blue": 100, "red": 200}.get(e["side"])
             a = e["action"] or ""
             if a == "kill":
-                mor.append((gid, e["t"] / 60, lado, papel.get(_nome(e["target"]))))
+                mor.append((gid, e["t"] / 60, lado, papel.get(_nome(e["target"])),
+                            None if selva is None else float(papel.get(_nome(e["actor"])) == "jng" or bool(selva & {_nome(a) for a in e["assists"]}))))
             else:
                 nome = "dragao" if a.endswith("-dragon") or a == "drake" else {"voidgrubs": "vastilarvas", "herald": "arauto", "tower": "torre", "": f"barricada_{e['target'].lower()}" if e["target"] in ("TOP", "MID", "BOT") else None}.get(a)
                 if nome:
                     obj.append((gid, e["t"] / 60, nome, lado))
-    return pd.DataFrame(jogos), pd.DataFrame(mor, columns=["gameid", "minuto", "time", "vitima"]), pd.DataFrame(obj, columns=["gameid", "minuto", "objetivo", "time"])
+    return pd.DataFrame(jogos), pd.DataFrame(mor, columns=["gameid", "minuto", "time", "vitima", "com_selva"]), pd.DataFrame(obj, columns=["gameid", "minuto", "objetivo", "time"])
 
 
 def janela_30s(jogos: pd.DataFrame, mor: pd.DataFrame, obj: pd.DataFrame) -> dict:
@@ -472,11 +505,11 @@ def troca(jogos: pd.DataFrame, mor: pd.DataFrame, obj: pd.DataFrame, pos: pd.Dat
     return saida
 
 
-def minutos_golgg() -> pd.DataFrame:
+def minutos_golgg(arquivo=None) -> pd.DataFrame:
     """As séries do gol.gg no formato de MINUTOS. Os 5 primeiros são o lado azul."""
     from . import golgg
     linhas = []
-    for gid in json.loads(GOLGG_IDS.read_text(encoding="utf8")):
+    for gid in json.loads((arquivo or GOLGG_IDS).read_text(encoding="utf8")):
         arq = golgg.CACHE_DIR / f"min_{gid}.json"
         if arq.exists():
             d = json.loads(arq.read_text(encoding="utf8"))
@@ -601,6 +634,21 @@ def mesmo_campeao(solo: pd.DataFrame, pro: pd.DataFrame, minimo: int = 30) -> di
     return saida
 
 
+def contexto_mid(solo: pd.DataFrame, pro: pd.DataFrame) -> dict:
+    """Mids aos 10: os campeões mais jogados e, entre os que não morreram, o CS por participação em abates e quantos chegam à média do CBLOL."""
+    saida, regua = {}, None
+    for k, d in (("cblol", pro), ("solo", solo)):
+        d = d[d["rota"] == "mid"].assign(c=lambda x: x["campeao"].map(_nome).replace(APELIDOS))
+        vivos = d[d["mortes10"] == 0]
+        regua = regua or round(float(vivos["cs10"].mean()))
+        part = (vivos["abates10"] + vivos["assist10"]).clip(upper=4).astype(int)
+        saida[k] = {"mais_jogados": {c: {"parte": round(len(g) / len(d), 3), "cs10": _media(g["cs10"])}
+                                     for c, g in ((c, d[d["c"] == c]) for c in d["c"].value_counts().head(10).index)},
+                    "sem_morrer_por_participacao": {str(i): _media(g) for i, g in vivos["cs10"].groupby(part)},
+                    "sem_morrer_chega_na_media_do_cblol": {"cs": regua} | _taxa(vivos["cs10"] >= regua)}
+    return saida
+
+
 def morte_de_quem_perde(jogos: pd.DataFrame, mor: pd.DataFrame, obj: pd.DataFrame) -> dict:
     """Quem perde o objetivo morre mais nesse momento (±30 s) do que no seu ritmo normal (mesmo time, janelas 2 min antes e depois)?"""
     mg = {g: (x["minuto"].to_numpy(), x["time"].to_numpy()) for g, x in mor.groupby("gameid")}
@@ -634,6 +682,52 @@ def visao(d: pd.DataFrame) -> dict:
                 "rotas_por_min": {rt: {c: _media(g[c]) for c in cols} for rt, g in pm.groupby("rota")},
                 "parte_do_suporte": {c: round(float(x.loc[x["rota"] == "sup", c].sum() / x[c].sum()), 3) for c in cols}}
     return {"todas": medir(d), "de_25_a_35_min": medir(d[d["duracao"].between(25, 35)])}
+
+
+def ritmo(ids, mor: pd.DataFrame, minu: pd.DataFrame) -> dict:
+    """Abates por minuto (0 a 14), com o pico de cada minuto contra os dois vizinhos, e o caçador: em quantos abates ele participa e
+    quantas tropas de selva ele faz em cada minuto (a queda marca o fim de uma limpa). `ic95` por reamostragem de partidas."""
+    ids = list(ids)
+    m = mor[mor["gameid"].isin(ids) & (mor["minuto"] < 16)].assign(k=lambda x: x["minuto"].astype(int))
+    h = m.groupby(["gameid", "k"]).size().unstack(fill_value=0).reindex(index=ids, columns=range(16), fill_value=0).to_numpy()
+    rng = np.random.default_rng(1)
+    am = np.array([h[rng.integers(0, len(h), len(h))].mean(axis=0) for _ in range(1000)])
+    razao = lambda v, i: v[..., i] / ((v[..., i - 1] + v[..., i + 1]) / 2)
+    med = h.mean(axis=0)
+    picos = {str(i): {"vezes": round(float(razao(med, i)), 2), "ic95": np.percentile(razao(am, i), [2.5, 97.5]).round(2).tolist()} for i in range(2, 15)}
+    sel = m.dropna(subset=["com_selva"]).groupby("k")["com_selva"]
+    cs = pd.concat([t for (_, rota), t in _matriz(minu[minu["gameid"].isin(ids)], "cs").items() if rota == "jng"]).to_numpy()
+    return {"partidas": len(ids), "abates_por_min": [_media(h[:, i]) for i in range(15)], "picos": picos,
+            "com_o_cacador": [round(float(v), 3) for v in sel.mean().reindex(range(15))],
+            "abates_com_o_cacador_por_min": [round(float(a * b), 3) for a, b in zip(med, sel.mean().reindex(range(15)))],
+            "cs_do_cacador_por_min": [round(float(np.nanmean(cs[:, i + 1] - cs[:, i])), 2) for i in range(15)]}
+
+
+def mortes_por_minuto(solo: pd.DataFrame, mo: pd.DataFrame, ms: pd.DataFrame) -> dict:
+    """Os dois gráficos do vídeo: a solo por elo e o CBLOL. Só partidas com 15 minutos ou mais."""
+    e = pd.read_parquet(ELOS)
+    j = solo.groupby("gameid").agg(elo=("elo_medio", "first"), dur=("duracao", "first"))
+    j = j[j["dur"] >= 15]
+    mo = mo.assign(com_selva=(mo["matador"].eq("jng") | mo["selva_assist"]).astype(float))
+    linhas = {}
+    for t in ("IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"):
+        h = np.array(e.loc[e["tier"] == t, "abates"].tolist())
+        linhas[t] = {"partidas": len(h), "abates_por_min": [_media(h[:, i]) for i in range(15)]}
+    pdl = j["elo"] - MESTRE
+    for nome, sel in (("mestre_0_a_400_pdl", pdl < 400), ("400_a_800_pdl", pdl.between(400, 800, inclusive="left")), ("800_pdl_ou_mais", pdl >= 800)):
+        m = mo[mo["gameid"].isin(j.index[sel]) & (mo["minuto"] < 15)]
+        h = m.assign(k=m["minuto"].astype(int)).groupby(["gameid", "k"]).size().unstack(fill_value=0).reindex(index=j.index[sel], columns=range(15), fill_value=0).to_numpy()
+        linhas[nome] = {"partidas": len(h), "abates_por_min": [_media(h[:, i]) for i in range(15)]}
+    for v in linhas.values():
+        v["ate_10"] = round(sum(x["media"] for x in v["abates_por_min"][:10]), 2)
+    saida = {"solo_por_elo": linhas, "solo": ritmo(j.index, mo, ms)}
+    partes = {}
+    for nome, arq in (("cblol_split2", GOLGG_IDS), ("cblol_copa_e_split1", GOLGG_IDS_OUTROS)):
+        jg, m, _ = carregar_golgg(arq)
+        partes[nome] = (jg["gameid"], m, minutos_golgg(arq))
+        saida[nome] = ritmo(*partes[nome])
+    saida["cblol_ano"] = ritmo(*(pd.concat(x) for x in zip(*partes.values())))
+    return saida
 
 
 def objetivos(jogos: pd.DataFrame, mor: pd.DataFrame, obj: pd.DataFrame) -> dict:
@@ -733,8 +827,10 @@ def analisar() -> None:
         saida["objetivos"][k]["morte_de_quem_perde"] = morte_de_quem_perde(jj, mm, oo)
         saida[k]["curva_cs"] = curva_cs(mm, nn)
         saida[k]["custo_da_morte"] = custo_da_morte(mm, nn)
+    saida["mortes_por_minuto"] = mortes_por_minuto(solo, pd.read_parquet(MORTES), pd.read_parquet(MINUTOS))
     saida["visao"] = {"solo": visao(solo), "cblol": visao(pro)}
     saida["mesmo_campeao"] = mesmo_campeao(solo, pro)
+    saida["contexto_mid"] = contexto_mid(solo, pro)
     for k, d in (("solo", ms[ms["gameid"].isin(ativo)]), ("cblol", mg)):  # confere com o Oracle's Elixir e com a timeline no minuto 10
         d = d[d["serie"].map(len) > 10]
         d = d.assign(v=d["serie"].map(lambda v: v[10]))
@@ -743,4 +839,4 @@ def analisar() -> None:
 
 
 if __name__ == "__main__":
-    {"extrair": extrair, "coletar": coletar_golgg, "coletar_minutos": coletar_minutos, "analisar": analisar}[sys.argv[1]]()
+    {"extrair": extrair, "extrair_elos": extrair_elos, "coletar": coletar_golgg, "analisar": analisar}[sys.argv[1]]()
