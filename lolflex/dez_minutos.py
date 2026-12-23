@@ -117,8 +117,10 @@ def _lote_elos(ids):
     for mid in ids:
         fr = unpack(con.execute("select data from timelines where match_id=?", (mid,)).fetchone()[0])["info"]["frames"]
         if len(fr) >= 17:
-            t = [e["timestamp"] / 60_000 for q in fr[:17] for e in q["events"] if e["type"] == "CHAMPION_KILL"]
-            linhas.append((mid, np.histogram(t, bins=range(16))[0].tolist()))
+            pf = fr[8]["participantFrames"]  # a timeline não diz a rota: o caçador é quem mais fez selva até os 8 minutos em cada time
+            selva = {max(time, key=lambda i: pf[str(i)]["jungleMinionsKilled"]) for time in (range(1, 6), range(6, 11))}
+            ab = [(e["timestamp"] / 60_000, bool(selva & {e.get("killerId"), *e.get("assistingParticipantIds", [])})) for q in fr[:17] for e in q["events"] if e["type"] == "CHAMPION_KILL"]
+            linhas.append((mid, np.histogram([t for t, _ in ab], bins=range(16))[0].tolist(), np.histogram([t for t, j in ab if j], bins=range(16))[0].tolist()))
     return linhas
 
 
@@ -128,7 +130,7 @@ def extrair_elos() -> None:
     ids = [x[0] for x in sqlite3.connect(f"file:{DATA_DIR / 'suporte.sqlite'}?mode=ro", uri=True).execute("select match_id from timelines where fonte='elos' order by match_id")]
     with Pool(max(1, (os.cpu_count() or 4) - 2)) as pool:
         linhas = [x for l in pool.imap(_lote_elos, [ids[i:i + 100] for i in range(0, len(ids), 100)]) for x in l]
-    d = pd.DataFrame(linhas, columns=["gameid", "abates"])
+    d = pd.DataFrame(linhas, columns=["gameid", "abates", "com_o_cacador"])
     d["tier"] = d["gameid"].map(tier)
     d.to_parquet(ELOS, index=False)
     print(len(d), "partidas de Ferro a Diamante")
@@ -389,12 +391,13 @@ def carregar_golgg(arquivo=None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFra
             a = e["action"] or ""
             if a == "kill":
                 mor.append((gid, e["t"] / 60, lado, papel.get(_nome(e["target"])),
-                            None if selva is None else float(papel.get(_nome(e["actor"])) == "jng" or bool(selva & {_nome(a) for a in e["assists"]}))))
+                            None if selva is None else float(papel.get(_nome(e["actor"])) == "jng" or bool(selva & {_nome(a) for a in e["assists"]})),
+                            bool(e["actor"]) and not e["assists"], len(e["assists"])))
             else:
                 nome = "dragao" if a.endswith("-dragon") or a == "drake" else {"voidgrubs": "vastilarvas", "herald": "arauto", "tower": "torre", "": f"barricada_{e['target'].lower()}" if e["target"] in ("TOP", "MID", "BOT") else None}.get(a)
                 if nome:
                     obj.append((gid, e["t"] / 60, nome, lado))
-    return pd.DataFrame(jogos), pd.DataFrame(mor, columns=["gameid", "minuto", "time", "vitima", "com_selva"]), pd.DataFrame(obj, columns=["gameid", "minuto", "objetivo", "time"])
+    return pd.DataFrame(jogos), pd.DataFrame(mor, columns=["gameid", "minuto", "time", "vitima", "com_selva", "sem_assistencia", "assist"]), pd.DataFrame(obj, columns=["gameid", "minuto", "objetivo", "time"])
 
 
 def janela_30s(jogos: pd.DataFrame, mor: pd.DataFrame, obj: pd.DataFrame) -> dict:
@@ -649,6 +652,82 @@ def contexto_mid(solo: pd.DataFrame, pro: pd.DataFrame) -> dict:
     return saida
 
 
+def outras_diferencas(mor: pd.DataFrame, obj: pd.DataFrame, minu: pd.DataFrame) -> dict:
+    """First blood, abates sem assistência e barricadas até os 10, e quanto a vantagem de ouro do time abre e se mantém dos 10 aos 15."""
+    ids = pd.Index(minu["gameid"].unique())
+    fb = mor.groupby("gameid")["minuto"].min().reindex(ids)
+    m = mor[mor["minuto"] < 10]
+    bar = obj[obj["objetivo"].str.startswith("barricada") & (obj["minuto"] < 10)].groupby("gameid").size().reindex(ids, fill_value=0)
+    ouro = _matriz(minu, "ouro")
+    dif = sum(ouro[100, r] for r in ORDEM) - sum(ouro[200, r] for r in ORDEM)
+    dif = dif.dropna(subset=[15])
+    return {"partidas": len(ids), "first_blood_minuto_mediano": round(float(fb.median()), 2), "first_blood_ate_5": _taxa(fb < 5),
+            "abates_sem_assistencia": _taxa(m["sem_assistencia"]), "barricadas_ate_10": _media(bar),
+            "vantagem_de_2000_aos_10": _taxa(dif[10].abs() >= 2000), "quem_lidera_aos_10_lidera_aos_15": _taxa(dif[10] * dif[15] > 0)}
+
+
+def abates_por_vitima(mor: pd.DataFrame) -> dict:
+    """Até os 10 minutos, por rota de quem morre: abates sem assistência, só com uma (na bot, a própria dupla) e com o caçador."""
+    m = mor[(mor["minuto"] < 10) & (mor["sem_assistencia"] | mor["assist"].gt(0))]
+    saida = {rt: {"sem_assistencia": _taxa(g["sem_assistencia"]), "uma_assistencia": _taxa(g["assist"].eq(1)), "com_o_cacador": _taxa(g["com_selva"].dropna().astype(float))}
+             for rt, g in m.groupby("vitima") if rt in ORDEM}
+    saida["parte_dos_sem_assistencia"] = m.loc[m["sem_assistencia"], "vitima"].value_counts(normalize=True).round(3).to_dict()
+    return saida
+
+
+def ciclo_do_clear(mor: pd.DataFrame, minu: pd.DataFrame) -> dict:
+    """CS do caçador por minuto (2 a 14) só de quem não matou, assistiu nem morreu no minuto e nos dois vizinhos.
+
+    Quem ganka não farma, então a queda do farm médio não prova o ciclo. Se ela continua sem abate por perto, o abate não é a causa (gank
+    que não dá em nada continua invisível). `quedas`: minutos com menos CS do que a média dos dois vizinhos."""
+    cs, d, perto = _matriz(minu, "cs"), [], []
+    for lado in (100, 200):
+        t = cs[lado, "jng"]
+        ganho = np.diff(t.to_numpy(float), axis=1)[:, :16]
+        pos = {g: i for i, g in enumerate(t.index)}
+        env = np.zeros((len(t), 18), bool)
+        x = mor[(mor["minuto"] < 16) & ((mor["time"].eq(lado) & mor["com_selva"].eq(1)) | (mor["time"].eq(300 - lado) & mor["vitima"].eq("jng")))]
+        for g, m in zip(x["gameid"], x["minuto"]):
+            if g in pos:
+                env[pos[g], int(m) + 1] = True
+        d.append(ganho)
+        perto.append(env[:, :-2] | env[:, 1:-1] | env[:, 2:])
+    d, perto = np.vstack(d), np.vstack(perto)
+    v = [_media(d[~perto[:, i], i]) for i in range(16)]
+    return {"cs_sem_abate_por_perto": v[:15], "quedas": [i for i in range(2, 15) if v[i]["media"] < (v[i - 1]["media"] + v[i + 1]["media"]) / 2]}
+
+
+def series_dos_graficos(mor: pd.DataFrame, obj: pd.DataFrame, minu: pd.DataFrame) -> dict:
+    """Ouro do time por minuto (0 a 15), abates por minuto em volta do primeiro dragão (-3 a +3) e partidas com a primeira torre já derrubada."""
+    ouro = _matriz(minu, "ouro")
+    t = pd.concat([sum(ouro[lado, r] for r in ORDEM) for lado in (100, 200)])
+    dr = obj[obj["objetivo"].eq("dragao")].groupby("gameid")["minuto"].min()
+    dist = mor["minuto"] - mor["gameid"].map(dr)
+    torre = obj[obj["objetivo"].eq("torre")].groupby("gameid")["minuto"].min().reindex(minu["gameid"].unique()).fillna(99)
+    volta = {}
+    for k in range(-3, 4):
+        n = mor[dist.between(k - 0.5, k + 0.5, inclusive="left")].groupby("gameid").size().reindex(dr.index, fill_value=0)
+        volta[str(k)] = _media(n)
+    return {"ouro_time_por_min": [_media(t[i].dropna()) for i in range(16)], "abates_em_volta_do_dragao": volta,
+            "primeira_torre_ja_caiu": {str(i): _taxa(torre < i) for i in range(8, 21)}}
+
+
+def abate_antes_da_larva(ids, mor: pd.DataFrame, obj: pd.DataFrame) -> dict:
+    """No minuto antes da primeira larva alguém do top ou do mid morre? E o time que matou mais ali é o que pega a larva?
+
+    `quem_matou_pega` só conta partidas em que um dos times matou mais nessas duas rotas; sem relação, ficaria perto de 50%.
+    `minuto_8`: abates do minuto em que as larvas nascem, com o jungler de quem mata, quem morre e quantos saem depois da primeira."""
+    ids = pd.Index(ids).unique()
+    lar = obj[obj["objetivo"].eq("vastilarvas") & obj["time"].isin([100, 200]) & obj["gameid"].isin(ids)].sort_values("minuto").groupby("gameid").first()
+    m = mor.merge(lar[["minuto", "time"]].rename(columns={"minuto": "larva", "time": "quem"}), left_on="gameid", right_index=True)
+    a = m[m["vitima"].isin(["top", "mid"]) & (m["minuto"] >= m["larva"] - 1) & (m["minuto"] < m["larva"])]
+    saldo = pd.Series(np.where(a["time"] == a["quem"], 1, -1), index=a["gameid"]).groupby(level=0).sum().reindex(lar.index, fill_value=0)
+    m8 = m[m["minuto"].between(8, 9, inclusive="left")]
+    return {"top_ou_mid_morre_no_minuto_antes": _taxa(lar.index.isin(a["gameid"])), "quem_matou_pega": _taxa(saldo[saldo != 0] > 0),
+            "minuto_8": {"com_o_cacador": _taxa(m8["com_selva"].dropna()), "depois_da_primeira_larva": _taxa(m8["minuto"] >= m8["larva"]),
+                         "vitima": m8["vitima"].value_counts(normalize=True).round(3).to_dict()}}
+
+
 def morte_de_quem_perde(jogos: pd.DataFrame, mor: pd.DataFrame, obj: pd.DataFrame) -> dict:
     """Quem perde o objetivo morre mais nesse momento (±30 s) do que no seu ritmo normal (mesmo time, janelas 2 min antes e depois)?"""
     mg = {g: (x["minuto"].to_numpy(), x["time"].to_numpy()) for g, x in mor.groupby("gameid")}
@@ -697,7 +776,12 @@ def ritmo(ids, mor: pd.DataFrame, minu: pd.DataFrame) -> dict:
     picos = {str(i): {"vezes": round(float(razao(med, i)), 2), "ic95": np.percentile(razao(am, i), [2.5, 97.5]).round(2).tolist()} for i in range(2, 15)}
     sel = m.dropna(subset=["com_selva"]).groupby("k")["com_selva"]
     cs = pd.concat([t for (_, rota), t in _matriz(minu[minu["gameid"].isin(ids)], "cs").items() if rota == "jng"]).to_numpy()
-    return {"partidas": len(ids), "abates_por_min": [_media(h[:, i]) for i in range(15)], "picos": picos,
+    farm, parte, nk = np.nanmean(np.diff(cs, axis=1)[:, :15], axis=0), sel.mean().reindex(range(15)).to_numpy(), sel.size().reindex(range(15), fill_value=0).to_numpy()
+    acima = {i: parte[i] - (parte[i - 1] + parte[i + 1]) / 2 for i in range(2, 14)}
+    ep = np.sqrt(parte * (1 - parte) / nk)
+    zonas = {"farm_cai": [i for i in range(2, 14) if farm[i] < (farm[i - 1] + farm[i + 1]) / 2],  # contra a média dos dois minutos vizinhos
+             "cacador_participa_mais": {str(i): {"diferenca": round(float(v), 3), "margem95": round(float(1.96 * np.sqrt(ep[i] ** 2 + (ep[i - 1] ** 2 + ep[i + 1] ** 2) / 4)), 3)} for i, v in acima.items() if v > 0}}
+    return {"partidas": len(ids), "abates_por_min": [_media(h[:, i]) for i in range(15)], "picos": picos, "zonas": zonas,
             "com_o_cacador": [round(float(v), 3) for v in sel.mean().reindex(range(15))],
             "abates_com_o_cacador_por_min": [round(float(a * b), 3) for a, b in zip(med, sel.mean().reindex(range(15)))],
             "cs_do_cacador_por_min": [round(float(np.nanmean(cs[:, i + 1] - cs[:, i])), 2) for i in range(15)]}
@@ -709,7 +793,7 @@ def mortes_por_minuto(solo: pd.DataFrame, mo: pd.DataFrame, ms: pd.DataFrame) ->
     j = solo.groupby("gameid").agg(elo=("elo_medio", "first"), dur=("duracao", "first"))
     j = j[j["dur"] >= 15]
     mo = mo.assign(com_selva=(mo["matador"].eq("jng") | mo["selva_assist"]).astype(float))
-    linhas = {}
+    linhas, grupos = {}, {}
     for t in ("IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"):
         h = np.array(e.loc[e["tier"] == t, "abates"].tolist())
         linhas[t] = {"partidas": len(h), "abates_por_min": [_media(h[:, i]) for i in range(15)]}
@@ -720,13 +804,23 @@ def mortes_por_minuto(solo: pd.DataFrame, mo: pd.DataFrame, ms: pd.DataFrame) ->
         linhas[nome] = {"partidas": len(h), "abates_por_min": [_media(h[:, i]) for i in range(15)]}
     for v in linhas.values():
         v["ate_10"] = round(sum(x["media"] for x in v["abates_por_min"][:10]), 2)
-    saida = {"solo_por_elo": linhas, "solo": ritmo(j.index, mo, ms)}
+    for nome, tiers in (("ferro_a_prata", ("IRON", "BRONZE", "SILVER")), ("ouro_a_diamante", ("GOLD", "PLATINUM", "EMERALD", "DIAMOND"))):
+        h = np.array(e.loc[e["tier"].isin(tiers), "abates"].tolist())
+        hs = np.array(e.loc[e["tier"].isin(tiers), "com_o_cacador"].tolist())
+        grupos[nome] = {"partidas": len(h), "abates_por_min": [_media(h[:, i]) for i in range(15)], "minuto_3": {"com_o_cacador": _media(hs[:, 3]), "sem_o_cacador": _media((h - hs)[:, 3])}}
+    m = mo[mo["gameid"].isin(j.index) & (mo["minuto"] < 15)]
+    h = m.assign(k=m["minuto"].astype(int)).groupby(["gameid", "k"]).size().unstack(fill_value=0).reindex(index=j.index, columns=range(15), fill_value=0).to_numpy()
+    m3 = [m[m["minuto"].between(3, 4, inclusive="left") & m["com_selva"].eq(v)].groupby("gameid").size().reindex(j.index, fill_value=0) for v in (1, 0)]
+    grupos["mestre_ou_mais"] = {"partidas": len(h), "abates_por_min": [_media(h[:, i]) for i in range(15)], "minuto_3": {"com_o_cacador": _media(m3[0]), "sem_o_cacador": _media(m3[1])}}
+    saida = {"solo_por_elo": linhas, "solo_por_grupo": grupos, "solo": ritmo(j.index, mo, ms)}
     partes = {}
     for nome, arq in (("cblol_split2", GOLGG_IDS), ("cblol_copa_e_split1", GOLGG_IDS_OUTROS)):
         jg, m, _ = carregar_golgg(arq)
         partes[nome] = (jg["gameid"], m, minutos_golgg(arq))
         saida[nome] = ritmo(*partes[nome])
-    saida["cblol_ano"] = ritmo(*(pd.concat(x) for x in zip(*partes.values())))
+    ano = [pd.concat(x) for x in zip(*partes.values())]
+    saida["cblol_ano"] = ritmo(*ano) | {"clear": ciclo_do_clear(*ano[1:])}
+    saida["solo"]["clear"] = ciclo_do_clear(mo[mo["gameid"].isin(j.index)], ms[ms["gameid"].isin(j.index)])
     return saida
 
 
@@ -822,12 +916,20 @@ def analisar() -> None:
     ms, mg = pd.read_parquet(MINUTOS), minutos_golgg()
     saida["objetivos"]["solo"]["lado_oposto"] = lado_oposto(mo, ob, ms[ms["gameid"].isin(ativo)])
     saida["objetivos"]["cblol"]["lado_oposto"] = lado_oposto(mc, oc, mg)
+    mo["sem_assistencia"] = mo["assist"].eq(0) & mo["matador"].ne("nenhum")
+    mo["com_selva"] = (mo["matador"].eq("jng") | mo["selva_assist"]).astype(float)
     sm, so, sn = mo[mo["gameid"].isin(ativo)], ob[ob["gameid"].isin(ativo)], ms[ms["gameid"].isin(ativo)]
     for k, (jj, mm, oo, nn) in {"solo": (js, sm, so, sn), "cblol": (jc, mc, oc, mg)}.items():
         saida["objetivos"][k]["morte_de_quem_perde"] = morte_de_quem_perde(jj, mm, oo)
+        saida[k]["outras_diferencas"] = outras_diferencas(mm, oo, nn)
+        saida[k]["series"] = series_dos_graficos(mm, oo, nn)
+        saida[k]["abates_por_vitima"] = abates_por_vitima(mm)
         saida[k]["curva_cs"] = curva_cs(mm, nn)
         saida[k]["custo_da_morte"] = custo_da_morte(mm, nn)
     saida["mortes_por_minuto"] = mortes_por_minuto(solo, pd.read_parquet(MORTES), pd.read_parquet(MINUTOS))
+    fora_ano = carregar_golgg(GOLGG_IDS_OUTROS)
+    jt, mt, ot = (pd.concat(x) for x in zip((jc, mc, oc), fora_ano))
+    saida["abate_antes_da_larva"] = {"solo": abate_antes_da_larva(ativo, sm, so), "cblol_ano": abate_antes_da_larva(jt["gameid"], mt, ot)}
     saida["visao"] = {"solo": visao(solo), "cblol": visao(pro)}
     saida["mesmo_campeao"] = mesmo_campeao(solo, pro)
     saida["contexto_mid"] = contexto_mid(solo, pro)
