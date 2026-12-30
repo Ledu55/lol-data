@@ -2,7 +2,8 @@
 
 Combina duas fontes:
 1. Competitivo (Oracle's Elixir 2016–2026, local em data/oe/): presença (pick + ban), escolha, banimento e vitória
-   antes e depois dos grandes reworks (VGUs e midscopes) desde 2016.
+   antes e depois dos reworks completos desde 2016, a rota de cada um e o controle: campeões igualmente esquecidos,
+   no mesmo período, que não foram refeitos.
 2. Solo queue BR (Riot API, banco retomável em data/reworks.sqlite): Shyvana (VGU 16.6, mar/2026) e Naafiri
    (midscope 15.6, mar/2025) — os dois grandes reworks dentro da janela ativa de ~2 anos da Match-V5.
 
@@ -32,7 +33,7 @@ FILA_ID = config.QUEUE_IDS[config.SOLO]
 MIN_MINUTOS = 15
 SEMENTE = 42
 
-# Grandes reworks (VGUs e midscopes marcantes) cobertos pelo Oracle's Elixir (2016–2026).
+# Reworks completos (kit refeito) cobertos pelo Oracle's Elixir (2016–2026).
 # (campeao_oe, patch_rework, ano, tipo)
 REWORKS_PRO: list[tuple[str, str, int, str]] = [
     ("Warwick", "7.02", 2017, "VGU"),
@@ -52,12 +53,15 @@ REWORKS_PRO: list[tuple[str, str, int, str]] = [
     ("Dr. Mundo", "11.12", 2021, "VGU"),
     ("Udyr", "12.16", 2022, "VGU"),
     ("Aurelion Sol", "13.03", 2023, "CGU"),
-    ("Neeko", "13.09", 2023, "Midscope"),
     ("Skarner", "14.07", 2024, "VGU"),
     ("Viktor", "14.24", 2024, "VGU"),
-    ("Naafiri", "15.06", 2025, "Midscope"),
     ("Shyvana", "16.06", 2026, "VGU"),
 ]
+
+# Mudanças parciais de kit: em bloco separado, fora do resumo, e também fora do controle no ano em volta (decisão de 26/12/2026).
+MUDANCAS_PARCIAIS = [("Neeko", "13.09", 2023, "Midscope"), ("Naafiri", "15.06", 2025, "Midscope")]
+FORTE = 20.0  # presença a partir da qual o campeão conta como forte no competitivo
+ESQUECIDO = 2.0  # presença antes, abaixo da qual um campeão sem rework entra no controle
 
 # Reworks dentro da janela ativa da Match-V5 (dez/2026).
 REWORKS_SOLO = {
@@ -245,6 +249,22 @@ def analisar_pro() -> dict:
     all_bans = pd.concat(ban_frames, ignore_index=True)
     ban_stats = all_bans.groupby(["champion", "patch_n"])["gameid"].nunique()
 
+    rota_stats = players.groupby(["champion", "patch_n", "position"])["gameid"].nunique()
+    rota_dict: dict[tuple[str, str], dict[str, int]] = defaultdict(dict)
+    for (c, p, q), n in rota_stats.items():
+        rota_dict[(c, p)][q] = int(n)
+
+    def rotas(champ: str, patch_list: list[str]) -> dict[str, int]:
+        soma = Counter()
+        for p in patch_list:
+            soma.update(rota_dict.get((champ, p), {}))
+        total = sum(soma.values())
+        return {q: round(100 * n / total) for q, n in soma.most_common() if n / total >= 0.05} if total else {}
+
+    refeitos = {c: _patch_tuple(p) for c, p, _, _ in REWORKS_PRO + MUDANCAS_PARCIAIS}
+    todos_campeoes = sorted(players["champion"].dropna().unique())
+    controle: list[tuple[float, float, float]] = []
+
     def janela_metricas(champ: str, patch_list: list[str]) -> dict:
         jogos = sum(jogos_por_patch.get(p, 0) for p in patch_list)
         picks = 0
@@ -264,7 +284,8 @@ def analisar_pro() -> dict:
         return {"jogos": jogos, "picks": picks, "bans": bans, "presenca": pres, "escolha": pick_pct, "ban": ban_pct, "vitoria": wr}
 
     resultados = []
-    for champ, patch_rw, ano, tipo in REWORKS_PRO:
+    parciais = []
+    for champ, patch_rw, ano, tipo in REWORKS_PRO + MUDANCAS_PARCIAIS:
         # Encontra o índice do patch do rework (ou o primeiro patch >= patch_rw se o exato teve <30 jogos)
         pos = idx_patch.get(patch_rw)
         if pos is None:
@@ -278,14 +299,25 @@ def analisar_pro() -> dict:
         depois_curto_patches = patches_ord[pos + 1 : pos + 6] if patch_rw != "14.24" else patches_ord[pos : pos + 5]
         depois_longo_patches = patches_ord[pos + 6 : pos + 16] if patch_rw != "14.24" else patches_ord[pos + 5 : pos + 15]
 
+        fim_longo = pos + (15 if patch_rw == "14.24" else 16)
+        muito_depois = patches_ord[fim_longo : fim_longo + 40]
+
         m_antes = janela_metricas(champ, antes_patches)
         m_curto = janela_metricas(champ, depois_curto_patches)
         m_longo = janela_metricas(champ, depois_longo_patches) if depois_longo_patches else None
 
+        existiam = {c for p in patches_ord[:pos] for c in todos_campeoes if (c, p) in pick_stats.index or (c, p) in ban_stats.index}
+        for outro in sorted(existiam) if tipo != "Midscope" else []:
+            if outro in refeitos and abs(refeitos[outro][0] - _patch_tuple(patch_rw)[0]) <= 1:
+                continue
+            x = janela_metricas(outro, antes_patches)["presenca"]
+            if x < ESQUECIDO:
+                controle.append((x, janela_metricas(outro, depois_curto_patches)["presenca"], janela_metricas(outro, depois_longo_patches)["presenca"]))
+
         delta_curto = round(m_curto["presenca"] - m_antes["presenca"], 1)
         delta_longo = round(m_longo["presenca"] - m_antes["presenca"], 1) if m_longo else None
 
-        resultados.append({
+        (parciais if tipo == "Midscope" else resultados).append({
             "campeao": champ,
             "patch": patch_rw,
             "ano": ano,
@@ -293,9 +325,28 @@ def analisar_pro() -> dict:
             "antes": m_antes,
             "depois_curto": m_curto,
             "depois_longo": m_longo,
+            "presenca_40_patches_seguintes": janela_metricas(champ, muito_depois)["presenca"] if len(muito_depois) >= 20 else None,
+            "patches_longo": len(depois_longo_patches),
+            "rotas": rotas(champ, depois_curto_patches + depois_longo_patches),
             "delta_presenca_curto": delta_curto,
             "delta_presenca_longo": delta_longo,
         })
+
+    # Troca de campeões por rota: parte das escolhas que muda de um bloco de 5 patches para o seguinte.
+    grandes = [p for p in patches_ord if jogos_por_patch[p] >= 100]
+    blocos = [grandes[i : i + 5] for i in range(0, len(grandes) - 4, 5)]
+    troca_por_rota = {}
+    for q in ("top", "jng", "mid", "bot", "sup"):
+        fatias = []
+        for bloco in blocos:
+            soma = Counter()
+            for (c, p), por_rota in rota_dict.items():
+                if p in bloco:
+                    soma[c] += por_rota.get(q, 0)
+            total = sum(soma.values())
+            fatias.append({c: n / total for c, n in soma.items()})
+        difs = [sum(abs(a.get(c, 0) - b.get(c, 0)) for c in set(a) | set(b)) / 2 for a, b in zip(fatias, fatias[1:])]
+        troca_por_rota[q] = round(100 * sum(difs) / len(difs), 1)
 
     subiram_curto = sum(1 for r in resultados if r["delta_presenca_curto"] > 2.0)
     cairam_curto = sum(1 for r in resultados if r["delta_presenca_curto"] < -2.0)
@@ -318,7 +369,15 @@ def analisar_pro() -> dict:
             "sumiram_longo": sumiram_longo,
             "total_com_longo": len(com_longo),
         },
+        "troca_por_rota_pct": troca_por_rota,
+        "controle": {
+            "criterio": f"campeões sem rework no ano em volta, com presença antes < {ESQUECIDO}, nas mesmas janelas",
+            "casos": len(controle),
+            "fortes_curto_pct": round(100 * sum(c[1] >= FORTE for c in controle) / len(controle), 1),
+            "fortes_longo_pct": round(100 * sum(c[2] >= FORTE for c in controle) / len(controle), 1),
+        },
         "reworks": resultados,
+        "mudancas_parciais": parciais,
     }
 
 
@@ -449,10 +508,30 @@ def analisar_solo() -> dict:
     return saida
 
 
+def analisar_mains() -> dict:
+    from . import reworks_mains as rm  # importa REWORKS_SOLO daqui
+
+    if not rm.DB.exists():
+        return {"disponivel": False}
+    con = rm.conectar()
+    nomes = rm.nomes_campeoes()
+    coletado = con.execute("SELECT MAX(coletado), COUNT(*) FROM mestria_feita").fetchone()
+    saida = {
+        "disponivel": True,
+        "jogadores": coletado[1],
+        "pontos_main": rm.PONTOS_RESUMO,
+        "campeoes": rm.resumo_mestria(con, nomes),
+        "com_100_mil_pontos": rm.resumo_mestria(con, nomes, rm.PONTOS_MAIN),
+    }
+    con.close()
+    return saida
+
+
 def analisar() -> None:
     dados = {
         "pro": analisar_pro(),
         "solo": analisar_solo(),
+        "mains": analisar_mains(),
     }
     arq = gravar_export("reworks.json", dados, indent=2)
     print(f"Exportado: {arq}")
